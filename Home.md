@@ -183,7 +183,7 @@ Based on experiments with the following code, I confirmed that WebDriver BiDi ca
  caps.SetDebuggerAddress "localhost:9222"
   
  'Enable BiDi (Required to be True for this program)
- ccaps.EnableBiDiMod
+ caps.EnableBiDiMode
     
  driver.OpenBrowser caps
 
