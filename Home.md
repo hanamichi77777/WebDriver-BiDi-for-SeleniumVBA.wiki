@@ -43,7 +43,6 @@ In this article, I will introduce particularly powerful and practical major meth
 | | `ExecuteSelectValueByXPath` | Dropdown operation. Allows selection by display text as well as Value. It forcibly triggers events after selection to ensure display changes are triggered. |
 | **Special/Hierarchical** | `GetIframeContextIdByUrl` | **Identifies iframe by URL.** By passing the obtained ID to other methods, you can operate directly inside the frame without using SwitchTo. |
 | | `ExecuteShadowClick` | Recursively searches and penetrates hidden **Shadow DOM** using an array of CSS selectors. Conquers modern sites with Web Components structures. |
-| | `ExecuteClickAndHandleAlertByXPath` | Asynchronously executes clicks that trigger alerts. Avoids Excel freezing while automatically handling the alert and continuing control. |
 | **Management/Optimization** | `ExecuteEnableResourceBlocking` | Blocks the loading of images, ads, etc. Minimizes network load and dramatically improves execution speed. |
 | | `ExecuteWebExtensionInstall` | **Installs Chrome extensions instantly**. Allows dynamic integration of ad blockers or custom tools to extend browser functionality via program. |
 | **AI Collaboration** | `StartDiscoveryLog` | Records internal browser communication, errors, and DOM changes in detail. Outputs "AI-Ready" logs that LLMs like Gemini can use to diagnose causes instantly. |
@@ -117,14 +116,6 @@ Dim conID As String: conID = bidi.GetIframeContextIdByUrl("login_frame")
 
 ' Click an element inside the frame by specifying the ID
 bidi.ExecuteClickByXPath "//button[@id='submit']", , , , , conID
-```
-
-#### ExecuteClickAndHandleAlertByXPath(xpath, [Accept], [waitNetworkIdle], ..., [contextId])
-Utilizes WebDriver BiDi's asynchronous execution to **separate "clicking" and "alert control."** This prevents VBA from freezing with an hourglass cursor the moment an alert appears, allowing for immediate OK/Cancel processing.
-
-```VBA
-' Click a button that triggers an alert and immediately close it with "OK"
-bidi.ExecuteClickAndHandleAlertByXPath "//button[@id='delete-btn']", Accept:=True
 ```
 
 ### 4. Management, Debugging, & AI Collaboration
