@@ -41,12 +41,12 @@ In this article, I will introduce particularly powerful and practical major meth
 | **Element Operation** | `ExecuteClickByXPath` | Scrolls into the display area, focuses, and clicks. It automatically waits for communication to stabilize after the action, enabling extremely stable operation. |
 | | `ExecuteInputValueByXPath` | Simulates input using `execCommand`. This ensures state updates in React, etc., solving the problem where values are not reflected. |
 | | `ExecuteSelectValueByXPath` | Dropdown operation. Allows selection by display text as well as Value. It forcibly triggers events after selection to ensure display changes are triggered. |
+| | `ExecuteRegisterAutoClickerByXPath` | Utilizes CDP to station a "silent observer" inside the browser. Clicks elements the millisecond they appear without waiting for VBA communication. Perfect for conquering high-speed SPA redirects or transient pop-ups. |
 | **Special/Hierarchical** | `GetIframeContextIdByUrl` | **Identifies iframe by URL.** By passing the obtained ID to other methods, you can operate directly inside the frame without using SwitchTo. |
 | | `ExecuteShadowClick` | Recursively searches and penetrates hidden **Shadow DOM** using an array of CSS selectors. Conquers modern sites with Web Components structures. |
 | **Management/Optimization** | `ExecuteEnableResourceBlocking` | Blocks the loading of images, ads, etc. Minimizes network load and dramatically improves execution speed. |
 | | `ExecuteWebExtensionInstall` | **Installs Chrome extensions instantly**. Allows dynamic integration of ad blockers or custom tools to extend browser functionality via program. |
 | **AI Collaboration** | `StartDiscoveryLog` | Records internal browser communication, errors, and DOM changes in detail. Outputs "AI-Ready" logs that LLMs like Gemini can use to diagnose causes instantly. |
-
 ---
 ## 🛠 Detailed Explanation of Each Method
 
@@ -92,6 +92,17 @@ Operates a dropdown (select element). Items can be selected not only by the inte
 ```VBA
 ' Select item by displayed text (March 2026)
 bidi.ExecuteSelectValueByXPath "//select[@name='calselect']", "2026年03月", True
+```
+
+#### ExecuteRegisterAutoClickerByXPath(xpath, [timeoutMs])
+Registers a persistent JavaScript-based MutationObserver via the CDP command Page.addScriptToEvaluateOnNewDocument. This script is injected and executed every time a new document or frame is initialized, even before the VBA code has a chance to send a "Find Element" command.
+
+```VBA
+' Example: Handle a "Save Successful" popup that might appear after any action
+bidi.ExecuteRegisterAutoClickerByXPath "//button[text()='Dismiss']"
+
+' Proceed with standard automation without worrying about the popup timing
+bidi.ExecuteClickByXPath "//input[@id='save-records']"
 ```
 
 ### 3. Special/Hierarchical Operation (Shadow DOM & iframe)
