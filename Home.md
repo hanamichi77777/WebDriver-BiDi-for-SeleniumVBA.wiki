@@ -191,3 +191,27 @@ Based on experiments with the following code, I confirmed that WebDriver BiDi ca
 
 ' (Continued...)
 ```
+# 4 The JavaScript-First Strategy
+In the BiDiCommandWrapper class, we adopt a strategy of "delegating to JavaScript" via script.callFunction rather than firing repetitive, native BiDi commands.
+
+This approach compensates for VBA’s single-threaded nature and minimizes communication overhead. Below are the three primary advantages of offloading processing to JavaScript.
+
+### 1. Drastic Reduction in Round-trips (Preventing VBA Freezes)
+The greatest challenge in VBA automation is the "Excel is not responding" state caused by synchronous communication latency.
+A typical sequence—Find Element → Get Coordinates → Scroll → Click—requires at least four round-trips if executed using individual BiDi commands.
+
+By wrapping this logic into a single JavaScript snippet and sending it via script.callFunction, the entire process is completed internally by the browser. VBA only needs to send one command and wait for a single "success" response, significantly reducing the risk of UI freezing.
+
+### 2. Minimizing Data "Translation" Costs
+The raw data returned by WebDriver BiDi often consists of deeply nested and complex JSON structures. Parsing these in VBA is CPU-intensive and leads to overly complicated code.
+
+To avoid this, we let the JavaScript side process the data and return a simplified string, such as JSON.stringify({status: 'ok', value: isVisible}). Consequently, the VBA side only needs to handle a simple string—often using basic regular expressions—making the overall processing remarkably lightweight.
+
+### 3. Implementing Advanced Logic Beyond BiDi Standards
+The current WebDriver BiDi specification is still evolving and lacks high-level features that are essential for stable automation, such as "Is the element visible to the user?" (Visibility) or "Has network activity ceased?" (Network Idle).
+
+Advanced monitoring—such as using MutationObserver to track DOM changes or hooking into fetch/XHR to monitor traffic—can only be performed by JavaScript within the browser context. We utilize BiDi primarily as a "high-speed tunnel" to inject JavaScript, allowing the browser’s native capabilities to handle the complex logic.
+
+### Summary
+By offloading logic to JavaScript, SeleniumVBA remains shielded from communication bottlenecks and complex parsing logic. This ensures a stable, responsive, and robust browser control experience within the VBA environment.
+
