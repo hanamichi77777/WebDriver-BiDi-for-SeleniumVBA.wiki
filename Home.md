@@ -1,8 +1,8 @@
 # 1 Implementation Procedure for SeleniumVBA (ver.7.2 or later)
 
-(1) To enable WebSocket communication from VBA, please import the two standard modules starting with "BiDi_" and the two class modules starting with "BiDi" into the SeleniumVBA file you wish to use.
+(1) To enable WebSocket communication from VBA, please import the one standard module starting with "BiDi_" and the two class modules starting with "BiDi" into the SeleniumVBA file you wish to use.
 
-<img width="574" height="464" alt="image" src="https://github.com/user-attachments/assets/8747cd03-3d89-4832-a8e3-3286f8af5665" />
+<img width="582" height="449" alt="WebDriver BiDi" src="https://github.com/user-attachments/assets/efc66c94-8806-4a69-85c0-7c679a9b8ebf" />
 
 
 (2) Add the following description to the main routine of your standard module. That is all. Introduction has become significantly easier from ver. 7.2.
