@@ -44,7 +44,7 @@ In this article, I will introduce particularly powerful and practical major meth
 | | `ExecuteSelectValueByXPath` | Dropdown operation. Allows selection by display text as well as Value. It forcibly triggers events after selection to ensure display changes are triggered. |
 | | `ExecuteRegisterAutoClickerByXPath` | Utilizes CDP to station a "silent observer" inside the browser. Clicks elements the millisecond they appear without waiting for VBA communication. Perfect for conquering high-speed SPA redirects or transient pop-ups. |
 | **Special/Hierarchical** | `GetIframeContextIdByUrl` | **Identifies iframe by URL.** By passing the obtained ID to other methods, you can operate directly inside the frame without using SwitchTo. |
-| | `ExecuteShadowClick` | Recursively searches and penetrates hidden **Shadow DOM** using an array of CSS selectors. Conquers modern sites with Web Components structures. |
+| | `ExecuteClickShadowBySelector` | Recursively searches and penetrates hidden **Shadow DOM** using an array of CSS selectors. Conquers modern sites with Web Components structures. |
 | **Management/Optimization** | `ExecuteEnableResourceBlocking` | Blocks the loading of images, ads, etc. Minimizes network load and dramatically improves execution speed. |
 | | `ExecuteWebExtensionInstall` | **Installs Chrome extensions instantly**. Allows dynamic integration of ad blockers or custom tools to extend browser functionality via program. |
 | **AI Collaboration** | `StartDiscoveryLog` | Records internal browser communication, errors, and DOM changes in detail. Outputs "AI-Ready" logs that LLMs like Gemini can use to diagnose causes instantly. |
