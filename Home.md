@@ -107,7 +107,7 @@ bidi.ExecuteClickByXPath "//input[@id='save-records']"
 ```
 
 ### 3. Special/Hierarchical Operation (Shadow DOM & iframe)
-#### ExecuteShadowClick(selectorsArray, [searchTimeoutMs], ..., [contextId])
+#### ExecuteClickShadowBySelector(selectorsArray, [searchTimeoutMs], ..., [contextId])
 **Penetrates and clicks through Shadow DOM (encapsulated internal structures)** that cannot be reached by normal XPath searches. You pass an array of CSS selectors required to reach the target as an argument.
 
 ```VBA
@@ -117,7 +117,7 @@ path(0) = "settings-ui"      ' 1st host
 path(1) = "settings-main"    ' 2nd host
 path(2) = "#confirm-button"  ' Final target
 
-bidi.ExecuteShadowClick path
+bidi.ExecuteClickShadowBySelector path
 ```
 
 #### GetIframeContextIdByUrl(partialUrl, [timeoutMs])
