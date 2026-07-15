@@ -1,5 +1,3 @@
-````markdown
-````markdown
 # 1 Implementation Procedure for SeleniumVBA (ver.7.2 or later)
 
 (1) To enable WebSocket communication from VBA, please import the one standard module starting with "BiDi_" and the two class modules starting with "BiDi" into the SeleniumVBA file you wish to use.
@@ -392,6 +390,5 @@ We utilize BiDi primarily as a "high-speed tunnel" to inject JavaScript, allowin
 ### Summary
 
 By offloading logic to JavaScript, SeleniumVBA remains shielded from communication bottlenecks and complex parsing logic. This ensures a stable, responsive, and robust browser control experience within the VBA environment.
-````
 
 
