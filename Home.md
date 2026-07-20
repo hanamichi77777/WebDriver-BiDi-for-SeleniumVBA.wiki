@@ -53,6 +53,7 @@ In this article, I will introduce particularly powerful and practical major meth
 | | `ExecuteGetPropertyByXPath` | Returns a scalar DOM property such as `value`, `checked`, or `selectedIndex`. Strings, Booleans, numbers, and `Null` are supported. |
 | | `ExecuteGetOuterHtmlByXPath` | Returns the complete `outerHTML` of the first element matching the XPath, which is useful for diagnostics and structural inspection. |
 | **Special/Hierarchical** | `GetIframeContextIdByUrl` | **Identifies iframe by URL.** By passing the obtained ID to other methods, you can operate directly inside the frame without using SwitchTo. |
+| | `ExecuteFindWindowContextId` | Finds a popup, new tab, or window by a partial URL or title and returns its `contextId`. It waits internally for the target context, so an external fixed delay is normally unnecessary. |
 | | `ExecuteShadowClick` | Recursively searches and penetrates hidden **Shadow DOM** using an array of CSS selectors. This enables operation of modern sites with Web Components structures. |
 | **SPA Synchronization** | `ArmContentSignal` | Opens a one-shot completion gate when the subtree of an **existing element is rewritten**. This prevents the SPA wait from ending before delayed rendering begins. |
 | | `ArmNetworkSignal` | Opens a one-shot completion gate when a matching API response arrives. This is useful when a specific response provides reliable evidence that an operation has completed. |
@@ -62,6 +63,7 @@ In this article, I will introduce particularly powerful and practical major meth
 | | `ExecuteEnableResourceBlocking` | Blocks the loading of images, ads, etc. Minimizes network load and dramatically improves execution speed. |
 | | `ExecuteWebExtensionInstall` | **Installs Chrome extensions dynamically.** Allows integration of ad blockers or custom tools to extend browser functionality through the program. |
 | **AI Collaboration** | `StartDiscoveryLog` | Records browser communication, errors, DOM changes, and SPA signal activity in detail. Outputs "AI-Ready" logs that LLMs such as Gemini or ChatGPT can use to diagnose causes and propose suitable wait conditions. |
+| | `StopAndSaveDiscoveryLog` | Drains queued events, stops Discovery Log recording, and saves the result as a UTF-8 file without a BOM. The specified output file is overwritten if it already exists. |
 
 ---
 
@@ -246,7 +248,7 @@ Debug.Print cardHtml
 
 This method is useful for diagnostics, saving a structural snapshot, and examining dynamically generated markup.
 
-### 4. Special/Hierarchical Operation (Shadow DOM & iframe)
+### 4. Special/Hierarchical Operation (Shadow DOM, iframe & popup/window)
 
 #### ExecuteShadowClick(selectorsArray, [searchTimeoutMs], ..., [contextId])
 
@@ -274,6 +276,44 @@ conID = bidi.GetIframeContextIdByUrl("login_frame")
 ' Click an element inside the frame by specifying the ID
 bidi.ExecuteClickByXPath "//button[@id='submit']", , , , , conID
 ```
+
+#### ExecuteFindWindowContextId(matchType, matchValue, [timeoutMs], [waitForComplete])
+
+Finds a popup, new tab, or separate top-level window and returns its `contextId`. The target can be identified by a partial URL or by a partial document title.
+
+* **matchType** (`BiDiMatchBy`): Use `MatchByUrl` to search by URL or `MatchByTitle` to search by document title.
+* **matchValue** (String): Substring expected in the target URL or title.
+* **timeoutMs** (Long): Maximum time to search for the target context (Default: 5000 ms).
+* **waitForComplete** (Boolean): When `True`, the method also waits until the target document reaches `document.readyState = "complete"` (Default: `True`).
+
+The method repeatedly obtains the current browsing-context tree until a matching top-level context appears. Therefore, an external fixed delay such as `Sleep` is normally unnecessary before calling it.
+
+```VBA
+Dim popupContextId As String
+
+' Open the popup from the current context
+bidi.ExecuteClickByXPath "//button[@id='open-popup']"
+
+' Obtain the popup Context ID by title
+popupContextId = bidi.ExecuteFindWindowContextId( _
+                        MatchByTitle, _
+                        "Popup Test")
+
+' Operate elements inside the popup
+bidi.ExecuteInputValueByXPath _
+        "//input[@id='popup-input']", _
+        "popup-ok", _
+        contextId:=popupContextId
+
+bidi.ExecuteClickByXPath _
+        "//button[@id='popup-button']", _
+        contextId:=popupContextId
+
+' Close only the popup
+bidi.ExecuteCloseContext popupContextId
+```
+
+Use `MatchByUrl` instead of `MatchByTitle` when the popup is more reliably identified by its URL. For SPA popups, `document.readyState = "complete"` does not necessarily mean that all asynchronous rendering has finished, so a target-element or SPA-specific wait may still be required after obtaining the Context ID.
 
 ### 5. SPA Synchronization Signals
 
@@ -492,12 +532,24 @@ The Discovery Log records network responses, DOM changes, suppressed background 
 bidi.StartDiscoveryLog excludeImagesAndCss:=True
 
 ' (Execute operations...)
+```
 
-' Save the log. Passing this to AI supports diagnosis and wait-condition design.
+Recording continues until `StopAndSaveDiscoveryLog` is called.
+
+#### StopAndSaveDiscoveryLog(filePath)
+
+Stops Discovery Log recording and saves the captured timeline to the specified file. Before recording is disabled, the method drains queued events so that events already received by the communicator are not omitted from the saved log.
+
+* **filePath** (String): Full path of the output log file. If the file already exists, it is overwritten.
+
+The log is saved as UTF-8 without a byte-order mark (BOM) and includes the analysis request, configuration details, signal diagnostics, suppressed-noise summary, and the recorded timeline.
+
+```VBA
+' Stop recording and save the AI-ready log
 bidi.StopAndSaveDiscoveryLog "C:\temp\discovery_log.txt"
 ```
 
-In other words, the Discovery Log is not merely an execution log. It is a diagnostic tool for discovering what should be waited for when automating unknown third-party SPA sites.
+The saved file can then be provided to an AI to support diagnosis and wait-condition design. In other words, the Discovery Log is not merely an execution log. It is a diagnostic tool for discovering what should be waited for when automating unknown third-party SPA sites.
 
 # 3 Operation from a launched browser
 
