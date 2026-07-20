@@ -43,12 +43,17 @@ In this article, I will introduce particularly powerful and practical major meth
 | Category | Method Name | Overview (Detailed Version) |
 | :--- | :--- | :--- |
 | **Navigation** | `ExecuteNavigateAndGetStatus` | Checks HTTP status after URL transition. An SPA synchronization engine waits until communication (Net) and rendering (DOM) stop, suppressing errors immediately after transition. |
+| | `ExecuteTraverseHistory` | Moves backward or forward through browsing history by a signed delta. After the BiDi command returns, the wrapper performs bounded URL/SPA synchronization without replaying an ambiguous state-changing traversal. |
 | **Element Operation** | `ExecuteClickByXPath` | Scrolls into the display area, focuses, and clicks. It automatically waits for communication to stabilize after the action, enabling extremely stable operation. |
 | | `ExecuteInputValueByXPath` | Simulates input using `execCommand`. This ensures state updates in React, etc., solving the problem where values are not reflected. |
 | | `ExecuteSelectValueByXPath` | Dropdown operation. Allows selection by display text as well as Value. It forcibly triggers events after selection to ensure display changes are triggered. |
 | | `ExecuteRegisterAutoClickerByXPath` | Utilizes CDP to station a "silent observer" inside the browser. It clicks elements as soon as they appear without waiting for VBA communication. This is useful for high-speed SPA redirects or transient pop-ups. |
+| **Information Retrieval** | `ExecuteGetTextByXPath` | Returns normalized `textContent` from the first element matching the XPath. Consecutive whitespace is collapsed and leading/trailing whitespace is removed. |
+| | `ExecuteGetAttributeByXPath` | Returns an element attribute. A missing attribute is returned as `Null`, while an existing empty attribute is returned as an empty string. |
+| | `ExecuteGetPropertyByXPath` | Returns a scalar DOM property such as `value`, `checked`, or `selectedIndex`. Strings, Booleans, numbers, and `Null` are supported. |
+| | `ExecuteGetOuterHtmlByXPath` | Returns the complete `outerHTML` of the first element matching the XPath, which is useful for diagnostics and structural inspection. |
 | **Special/Hierarchical** | `GetIframeContextIdByUrl` | **Identifies iframe by URL.** By passing the obtained ID to other methods, you can operate directly inside the frame without using SwitchTo. |
-| | `ExecuteClickShadowBySelector` | Recursively searches and penetrates hidden **Shadow DOM** using an array of CSS selectors. This enables operation of modern sites with Web Components structures. |
+| | `ExecuteShadowClick` | Recursively searches and penetrates hidden **Shadow DOM** using an array of CSS selectors. This enables operation of modern sites with Web Components structures. |
 | **SPA Synchronization** | `ArmContentSignal` | Opens a one-shot completion gate when the subtree of an **existing element is rewritten**. This prevents the SPA wait from ending before delayed rendering begins. |
 | | `ArmNetworkSignal` | Opens a one-shot completion gate when a matching API response arrives. This is useful when a specific response provides reliable evidence that an operation has completed. |
 | | `ArmVisibilitySignal` | Opens a one-shot completion gate when a new or hidden element becomes visible. This is useful for result panels, dialogs, and dynamically inserted controls. |
@@ -79,6 +84,28 @@ If status = 200 Then
     Debug.Print "Transition and SPA rendering successful"
 End If
 ```
+
+#### ExecuteTraverseHistory(delta, [waitNetworkIdle], [minStableMs], [maxTimeoutMs], [contextId])
+
+Moves backward or forward through the current browsing context's session history by calling the WebDriver BiDi `browsingContext.traverseHistory` command.
+
+* **delta** (Long): Number of history entries to move. Use a negative value to go back and a positive value to go forward. `0` is invalid.
+* **waitNetworkIdle** (Boolean): Whether to perform SPA synchronization after the traversal (Default: True).
+* **minStableMs** (Long): Required quiet period after network and DOM activity stop.
+* **maxTimeoutMs** (Long): Maximum time allowed for the post-traversal synchronization.
+* **contextId** (String): Optional target tab or frame context.
+
+```VBA
+' Move back one history entry
+bidi.ExecuteTraverseHistory -1
+
+' Move forward one history entry
+bidi.ExecuteTraverseHistory 1
+```
+
+The BiDi specification allows `browsingContext.traverseHistory` to return before the destination is fully restored. For this reason, the wrapper follows the command with bounded URL and SPA synchronization.
+
+History traversal is state-changing. If a transport timeout, disconnection, or context-loss error makes the result ambiguous, the wrapper does **not** resend the command, recover it against another context, or retarget it to the current main context. This prevents an unintended second Back or Forward operation. When the restored page has a known completion condition, verifying a destination-specific element is still recommended.
 
 ### 2. Element Operation (Modern Framework Support)
 
@@ -128,9 +155,98 @@ bidi.ExecuteRegisterAutoClickerByXPath "//button[text()='Dismiss']"
 bidi.ExecuteClickByXPath "//input[@id='save-records']"
 ```
 
-### 3. Special/Hierarchical Operation (Shadow DOM & iframe)
+### 3. Information Retrieval
 
-#### ExecuteClickShadowBySelector(selectorsArray, [searchTimeoutMs], ..., [contextId])
+The following read-only methods locate the first element matching the XPath and return information from that element. They do not trigger post-action SPA synchronization because they do not change browser state.
+
+All four methods accept:
+
+* **xpath** (String): XPath used to identify the first matching element.
+* **searchTimeoutMs** (Long): Maximum time to wait for the element (Default: 10000 ms). Specify `0` for a single immediate lookup.
+* **contextId** (String): Optional target tab or iframe context.
+
+If the target element is not found within the search timeout, an error is raised instead of returning an ambiguous empty value.
+
+#### ExecuteGetTextByXPath(xpath, [searchTimeoutMs], [contextId])
+
+Returns normalized `textContent` from the element. Consecutive spaces, line breaks, tabs, and non-breaking spaces are collapsed into a single space, and leading/trailing whitespace is removed.
+
+An existing element with no text returns an empty string.
+
+```VBA
+Dim providerName As String
+
+providerName = bidi.ExecuteGetTextByXPath( _
+    "//h2[@class='provider-name']")
+
+Debug.Print providerName
+```
+
+#### ExecuteGetAttributeByXPath(xpath, attributeName, [searchTimeoutMs], [contextId])
+
+Returns the result of the DOM method `getAttribute(attributeName)`.
+
+The return type is `Variant` so that the method can distinguish between:
+
+* `Null`: The attribute does not exist.
+* `""`: The attribute exists but its value is empty.
+* A string value: The attribute exists and contains that value.
+
+```VBA
+Dim hrefValue As Variant
+
+hrefValue = bidi.ExecuteGetAttributeByXPath( _
+    "//a[@id='provider-details']", _
+    "href")
+
+If IsNull(hrefValue) Then
+    Debug.Print "The href attribute does not exist."
+Else
+    Debug.Print CStr(hrefValue)
+End If
+```
+
+Because this method reads the HTML attribute, values such as `href` may remain relative. Use `ExecuteGetPropertyByXPath` when the resolved DOM property is required.
+
+#### ExecuteGetPropertyByXPath(xpath, propertyName, [searchTimeoutMs], [contextId])
+
+Returns a scalar DOM property from the element. Supported result types are `String`, `Boolean`, numeric values, and `Null`.
+
+This is useful for live state that may differ from the original HTML attribute, such as an input's current `value`, a checkbox's `checked` state, or a select element's `selectedIndex`.
+
+```VBA
+Dim currentValue As Variant
+Dim isChecked As Variant
+
+currentValue = bidi.ExecuteGetPropertyByXPath( _
+    "//input[@id='search-box']", _
+    "value")
+
+isChecked = bidi.ExecuteGetPropertyByXPath( _
+    "//input[@id='include-closed']", _
+    "checked")
+```
+
+An undefined property, or a property whose value is an object or function, raises an error rather than returning an unsupported representation.
+
+#### ExecuteGetOuterHtmlByXPath(xpath, [searchTimeoutMs], [contextId])
+
+Returns the complete `outerHTML` of the element, including the element's own start tag, attributes, descendants, and end tag.
+
+```VBA
+Dim cardHtml As String
+
+cardHtml = bidi.ExecuteGetOuterHtmlByXPath( _
+    "//article[@data-provider-id='123']")
+
+Debug.Print cardHtml
+```
+
+This method is useful for diagnostics, saving a structural snapshot, and examining dynamically generated markup.
+
+### 4. Special/Hierarchical Operation (Shadow DOM & iframe)
+
+#### ExecuteShadowClick(selectorsArray, [searchTimeoutMs], ..., [contextId])
 
 **Penetrates and clicks through Shadow DOM (encapsulated internal structures)** that cannot be reached by normal XPath searches. You pass an array of CSS selectors required to reach the target as an argument.
 
@@ -142,7 +258,7 @@ path(0) = "settings-ui"      ' 1st host
 path(1) = "settings-main"    ' 2nd host
 path(2) = "#confirm-button"  ' Final target
 
-bidi.ExecuteClickShadowBySelector path
+bidi.ExecuteShadowClick path
 ```
 
 #### GetIframeContextIdByUrl(partialUrl, [timeoutMs])
@@ -157,7 +273,7 @@ conID = bidi.GetIframeContextIdByUrl("login_frame")
 bidi.ExecuteClickByXPath "//button[@id='submit']", , , , , conID
 ```
 
-### 4. SPA Synchronization Signals
+### 5. SPA Synchronization Signals
 
 Ordinary SPA synchronization waits until network activity and DOM changes become quiet. However, some sites temporarily appear quiet before delayed rendering begins. This interval is called the **settle-to-render gap**.
 
@@ -261,7 +377,7 @@ signal=net:hit,dom:miss
 
 The `quietAtHit=` value shows how much apparent quiet time was discarded when the signal reset the DOM-quiet timer. These records help determine whether the selected signal is appropriate for the target SPA operation.
 
-### 5. Management, Debugging, & AI Collaboration
+### 6. Management, Debugging, & AI Collaboration
 
 #### ExecuteEnableResourceBlocking(patterns)
 
@@ -323,7 +439,6 @@ bidi.StopAndSaveDiscoveryLog "C:\temp\discovery_log.txt"
 ```
 
 In other words, the Discovery Log is not merely an execution log. It is a diagnostic tool for discovering what should be waited for when automating unknown third-party SPA sites.
-
 # 3 Operation from a launched browser
 
 Based on experiments with the following code, I confirmed that WebDriver BiDi can be enabled and events can be detected even from an already launched instance of Edge.
