@@ -57,7 +57,9 @@ In this article, I will introduce particularly powerful and practical major meth
 | **SPA Synchronization** | `ArmContentSignal` | Opens a one-shot completion gate when the subtree of an **existing element is rewritten**. This prevents the SPA wait from ending before delayed rendering begins. |
 | | `ArmNetworkSignal` | Opens a one-shot completion gate when a matching API response arrives. This is useful when a specific response provides reliable evidence that an operation has completed. |
 | | `ArmVisibilitySignal` | Opens a one-shot completion gate when a new or hidden element becomes visible. This is useful for result panels, dialogs, and dynamically inserted controls. |
-| **Management/Optimization** | `ExecuteEnableResourceBlocking` | Blocks the loading of images, ads, etc. Minimizes network load and dramatically improves execution speed. |
+| **Management/Optimization** | `AddIdleIgnoreSelector` | Excludes DOM mutations inside elements matching a CSS selector from SPA-idle detection. This is useful for clocks, animations, and other continuously updated regions that are unrelated to operation completion. |
+| | `AddIdleIgnoreNetworkPattern` | Excludes matching network requests from SPA-idle detection. Because the requests are not blocked, telemetry and high-frequency background traffic can be ignored without changing page behavior. |
+| | `ExecuteEnableResourceBlocking` | Blocks the loading of images, ads, etc. Minimizes network load and dramatically improves execution speed. |
 | | `ExecuteWebExtensionInstall` | **Installs Chrome extensions dynamically.** Allows integration of ad blockers or custom tools to extend browser functionality through the program. |
 | **AI Collaboration** | `StartDiscoveryLog` | Records browser communication, errors, DOM changes, and SPA signal activity in detail. Outputs "AI-Ready" logs that LLMs such as Gemini or ChatGPT can use to diagnose causes and propose suitable wait conditions. |
 
@@ -379,6 +381,63 @@ The `quietAtHit=` value shows how much apparent quiet time was discarded when th
 
 ### 6. Management, Debugging, & AI Collaboration
 
+During SPA synchronization, continuously changing DOM regions or recurring background requests can prevent the page from being judged idle even after the main operation has completed.
+
+The Ignore functions remove such noise from SPA-idle detection without stopping the underlying page activity.
+
+* **Ignore**: The DOM mutation or network request still occurs, but it is excluded from SPA-idle detection.
+* **Block**: The matching network request itself is stopped at the browser level.
+
+When it is unclear whether a request is required by the page, Ignore is the safer first choice. Block should be used only for resources that have been confirmed unnecessary.
+
+#### AddIdleIgnoreSelector(cssSelector)
+
+Excludes DOM mutations inside elements matching the specified CSS selector from SPA-idle detection.
+
+This is suitable for clocks, animations, carousels, live status displays, and other regions that continue to update independently of the operation being automated.
+
+* **cssSelector** (String): CSS selector identifying a DOM region to exclude from SPA-idle monitoring.
+
+```VBA
+' Ignore a clock that updates continuously
+bidi.AddIdleIgnoreSelector ".live-clock"
+
+' Ignore an animation region unrelated to operation completion
+bidi.AddIdleIgnoreSelector "#animation-container"
+```
+
+This setting does not stop DOM updates. The target region continues to change normally, but those mutations no longer reset the SPA quiet timer.
+
+#### AddIdleIgnoreNetworkPattern(urlPattern)
+
+Excludes network requests whose URLs contain the specified pattern from SPA-idle detection.
+
+This is suitable for telemetry, analytics, periodic status checks, and other background traffic that is unrelated to completion of the current browser operation.
+
+* **urlPattern** (String): URL substring to exclude from SPA-idle monitoring.
+
+```VBA
+' Ignore telemetry traffic during SPA synchronization
+bidi.AddIdleIgnoreNetworkPattern "generate_204"
+bidi.AddIdleIgnoreNetworkPattern "/log?"
+
+' Ignore a periodic heartbeat endpoint
+bidi.AddIdleIgnoreNetworkPattern "/heartbeat"
+```
+
+The matching request is not blocked. Communication between the browser and server continues normally, while only its effect on SPA-idle detection is removed.
+
+`ArmNetworkSignal` matching occurs before the Ignore filter is applied. Therefore, the same response can be ignored during ordinary idle detection while still being used as explicit completion evidence for a specific operation.
+
+```VBA
+' Ignore this response during ordinary SPA-idle detection
+bidi.AddIdleIgnoreNetworkPattern "GetShoppingResults"
+
+' Use the same response as explicit completion evidence for the next operation
+bidi.ArmNetworkSignal "GetShoppingResults"
+bidi.ExecuteClickByXPath searchButtonXPath
+```
+
 #### ExecuteEnableResourceBlocking(patterns)
 
 Blocks images, ads, tracking communications, etc., at the browser level. By eliminating unnecessary communication, execution speed is dramatically improved.
@@ -439,6 +498,7 @@ bidi.StopAndSaveDiscoveryLog "C:\temp\discovery_log.txt"
 ```
 
 In other words, the Discovery Log is not merely an execution log. It is a diagnostic tool for discovering what should be waited for when automating unknown third-party SPA sites.
+
 # 3 Operation from a launched browser
 
 Based on experiments with the following code, I confirmed that WebDriver BiDi can be enabled and events can be detected even from an already launched instance of Edge.
