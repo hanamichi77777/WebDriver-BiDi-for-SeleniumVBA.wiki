@@ -47,6 +47,7 @@ In this article, I will introduce particularly powerful and practical major meth
 | **Element Operation** | `ExecuteClickByXPath` | Scrolls into the display area, focuses, and clicks. It automatically waits for communication to stabilize after the action, enabling extremely stable operation. |
 | | `ExecuteInputValueByXPath` | Simulates input using `execCommand`. This ensures state updates in React, etc., solving the problem where values are not reflected. |
 | | `ExecuteSelectValueByXPath` | Dropdown operation. Allows selection by display text as well as Value. It forcibly triggers events after selection to ensure display changes are triggered. |
+| | `ExecuteSetFileSelectionViaDialog` | **Added in v3.6.** Handles file-selection flows where clicking a visible trigger opens a native file chooser and the underlying `input[type=file]` may be short-lived. It captures `input.fileDialogOpened`, applies the selected file(s) with BiDi `input.setFiles`, and then performs required SPA synchronization using a pre-armed completion signal. |
 | | `ExecuteRegisterAutoClickerByXPath` | Utilizes CDP to station a "silent observer" inside the browser. It clicks elements as soon as they appear without waiting for VBA communication. This is useful for high-speed SPA redirects or transient pop-ups. |
 | **Information Retrieval** | `ExecuteGetTextByXPath` | Returns normalized `textContent` from the first element matching the XPath. Consecutive whitespace is collapsed and leading/trailing whitespace is removed. |
 | | `ExecuteGetAttributeByXPath` | Returns an element attribute. A missing attribute is returned as `Null`, while an existing empty attribute is returned as an empty string. |
@@ -146,6 +147,47 @@ bidi.ExecuteSelectValueByXPath _
     "2026年03月", _
     True
 ```
+
+#### ExecuteSetFileSelectionViaDialog(triggerXPath, filePaths, [searchTimeoutMs], [fileDialogTimeoutMs], [minStableMs], [maxTimeoutMs], [contextId]) — v3.6
+
+Handles file-selection flows where the HTML `input[type=file]` is created only after the user-facing attachment button is clicked and may exist only for a very short time. Instead of requiring VBA to locate that transient input directly, this method follows the browser's file-dialog flow.
+
+Internally, the operation proceeds as follows:
+
+1. Resolves `triggerXPath` and clicks the trigger using a trusted WebDriver BiDi pointer action.
+2. Suppresses the Chromium native file chooser with the narrowly scoped CDP command `Page.setInterceptFileChooserDialog(enabled=true, cancel=false)`.
+3. Observes the WebDriver BiDi `input.fileDialogOpened` event.
+4. Obtains `event.element.sharedId` from the event and applies the file path(s) using BiDi `input.setFiles`.
+5. Releases the native-picker interception and performs the final SPA synchronization.
+
+> **Important:** The name **FileSelection** is intentional. `input.setFiles` changes the selected files of the HTML file input; it does **not** by itself mean that the web application's upload or subsequent processing has completed. Therefore, at least one completion signal (`ArmNetworkSignal`, `ArmContentSignal`, or `ArmVisibilitySignal`) must be armed before calling this method.
+
+* **triggerXPath** (String): XPath of the visible button or element that opens the file chooser.
+* **filePaths** (Variant): File path or file paths to select. When multiple files are supplied, the target file input must support multiple selection.
+* **searchTimeoutMs** (Long): Maximum time to find the trigger element (Default: 10000 ms).
+* **fileDialogTimeoutMs** (Long): Maximum time to wait for `input.fileDialogOpened` after the trigger is clicked (Default: 10000 ms).
+* **minStableMs** (Long): Required quiet period after the armed completion signal(s) have been satisfied.
+* **maxTimeoutMs** (Long): Maximum time allowed for the final SPA synchronization.
+* **contextId** (String): Optional target tab, popup, or iframe context. The completion signal must be armed for the same context.
+
+```VBA
+Dim attachPath As String
+attachPath = "C:\temp\report.pdf"
+
+' The application-level completion condition must be armed first.
+' Replace the URL pattern with one appropriate for the target site.
+bidi.ArmNetworkSignal "/api/upload"
+
+' Click the attachment button, capture the file-dialog event,
+' select the file, and wait for the armed completion condition.
+bidi.ExecuteSetFileSelectionViaDialog _
+    "//button[@id='attach-file']", _
+    attachPath
+```
+
+Use `ExecuteSetFilesByXPath` when the `input[type=file]` itself can be located reliably. Use `ExecuteSetFileSelectionViaDialog` when the normal user flow begins by clicking a visible attachment control and the actual file input is transient or otherwise difficult to address directly.
+
+The trigger click and `input.setFiles` are state-changing operations and are not blindly replayed after an ambiguous result. If file selection succeeds but the final completion wait fails, the raised error indicates that application work may already have started, so the entire file-selection operation should not simply be retried.
 
 #### ExecuteRegisterAutoClickerByXPath(xpath, [timeoutMs])
 
