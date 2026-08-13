@@ -47,8 +47,8 @@ In this article, I will introduce particularly powerful and practical major meth
 | **Element Operation** | `ExecuteClickByXPath` | Scrolls into the display area, focuses, and clicks. It automatically waits for communication to stabilize after the action, enabling extremely stable operation. |
 | | `ExecuteInputValueByXPath` | Simulates input using `execCommand`. This ensures state updates in React, etc., solving the problem where values are not reflected. |
 | | `ExecuteSelectValueByXPath` | Dropdown operation. Allows selection by display text as well as Value. It forcibly triggers events after selection to ensure display changes are triggered. |
-| | `ExecuteSetFileSelectionViaDialog` | **Added in v3.6.** Handles file-selection flows where clicking a visible trigger opens a native file chooser and the underlying `input[type=file]` may be short-lived. It captures `input.fileDialogOpened`, applies the selected file(s) with BiDi `input.setFiles`, and then performs required SPA synchronization using a pre-armed completion signal. |
-| | `ExecuteRegisterAutoClickerByXPath` | Utilizes CDP to station a "silent observer" inside the browser. It clicks elements as soon as they appear without waiting for VBA communication. This is useful for high-speed SPA redirects or transient pop-ups. |
+| | `ExecuteSetFileSelectionViaDialog` | Handles file-selection flows where clicking a visible trigger opens a native file chooser and the underlying `input[type=file]` may be short-lived. It captures `input.fileDialogOpened`, applies the selected file(s) with BiDi `input.setFiles`, and then performs SPA synchronization. A completion signal is strongly recommended once site-specific completion evidence is known; without one, the operation can run in ungated discovery mode so the Discovery Log can reveal suitable completion evidence. |
+| | `ExecuteRegisterAutoClickerByXPath` | Uses WebDriver BiDi `script.addPreloadScript` to station a "silent observer" inside the browser. It clicks elements as soon as they appear without waiting for VBA communication. This is useful for high-speed SPA redirects or transient pop-ups. |
 | **Information Retrieval** | `ExecuteGetTextByXPath` | Returns normalized `textContent` from the first element matching the XPath. Consecutive whitespace is collapsed and leading/trailing whitespace is removed. |
 | | `ExecuteGetAttributeByXPath` | Returns an element attribute. A missing attribute is returned as `Null`, while an existing empty attribute is returned as an empty string. |
 | | `ExecuteGetPropertyByXPath` | Returns a scalar DOM property such as `value`, `checked`, or `selectedIndex`. Strings, Booleans, numbers, and `Null` are supported. |
@@ -148,7 +148,7 @@ bidi.ExecuteSelectValueByXPath _
     True
 ```
 
-#### ExecuteSetFileSelectionViaDialog(triggerXPath, filePaths, [searchTimeoutMs], [fileDialogTimeoutMs], [minStableMs], [maxTimeoutMs], [contextId]) — v3.6
+#### ExecuteSetFileSelectionViaDialog(triggerXPath, filePaths, [searchTimeoutMs], [fileDialogTimeoutMs], [minStableMs], [maxTimeoutMs], [contextId])
 
 Handles file-selection flows where the HTML `input[type=file]` is created only after the user-facing attachment button is clicked and may exist only for a very short time. Instead of requiring VBA to locate that transient input directly, this method follows the browser's file-dialog flow.
 
@@ -160,7 +160,11 @@ Internally, the operation proceeds as follows:
 4. Obtains `event.element.sharedId` from the event and applies the file path(s) using BiDi `input.setFiles`.
 5. Releases the native-picker interception and performs the final SPA synchronization.
 
-> **Important:** The name **FileSelection** is intentional. `input.setFiles` changes the selected files of the HTML file input; it does **not** by itself mean that the web application's upload or subsequent processing has completed. Therefore, at least one completion signal (`ArmNetworkSignal`, `ArmContentSignal`, or `ArmVisibilitySignal`) must be armed before calling this method.
+> **Important:** The name **FileSelection** is intentional. `input.setFiles` changes the selected files of the HTML file input; it does **not** by itself mean that the web application's upload or subsequent processing has completed.
+>
+> Once a reliable application-level completion condition is known, arming `ArmNetworkSignal`, `ArmContentSignal`, and/or `ArmVisibilitySignal` is strongly recommended. However, an arm is deliberately **not required** before calling this method.
+>
+> With no active completion signal, the method performs an ungated idle-only synchronization. When Discovery Log recording is enabled, this first run acts as a discovery pass: its DOM and network activity can be used to identify a suitable completion signal for the next run. This follows the project's log-driven **observe → arm → re-measure** tuning cycle.
 
 * **triggerXPath** (String): XPath of the visible button or element that opens the file chooser.
 * **filePaths** (Variant): File path or file paths to select. When multiple files are supplied, the target file input must support multiple selection.
@@ -174,16 +178,30 @@ Internally, the operation proceeds as follows:
 Dim attachPath As String
 attachPath = "C:\temp\report.pdf"
 
-' The application-level completion condition must be armed first.
+' Optional but recommended once the site's completion evidence is known.
 ' Replace the URL pattern with one appropriate for the target site.
 bidi.ArmNetworkSignal "/api/upload"
 
 ' Click the attachment button, capture the file-dialog event,
-' select the file, and wait for the armed completion condition.
+' select the file, and then perform SPA synchronization.
 bidi.ExecuteSetFileSelectionViaDialog _
     "//button[@id='attach-file']", _
     attachPath
 ```
+
+When the correct completion condition is not yet known, the method can also be run without an arm while Discovery Log recording is enabled:
+
+```VBA
+bidi.StartDiscoveryLog
+
+bidi.ExecuteSetFileSelectionViaDialog _
+    "//button[@id='attach-file']", _
+    attachPath
+
+bidi.StopAndSaveDiscoveryLog "C:\temp\discovery_log.txt"
+```
+
+Inspect the resulting DOM and network activity, choose a concrete completion signal, arm it, and then run the same operation again. An ungated `STABLE` result is diagnostic rather than proof that application-level processing completed, because both "the application finished" and "the application ignored the change" can end in a quiet state.
 
 Use `ExecuteSetFilesByXPath` when the `input[type=file]` itself can be located reliably. Use `ExecuteSetFileSelectionViaDialog` when the normal user flow begins by clicking a visible attachment control and the actual file input is transient or otherwise difficult to address directly.
 
@@ -191,7 +209,7 @@ The trigger click and `input.setFiles` are state-changing operations and are not
 
 #### ExecuteRegisterAutoClickerByXPath(xpath, [timeoutMs])
 
-Registers a persistent JavaScript-based `MutationObserver` via the CDP command `Page.addScriptToEvaluateOnNewDocument`. This script is injected and executed every time a new document or frame is initialized, even before the VBA code has a chance to send a "Find Element" command.
+Registers a persistent JavaScript-based `MutationObserver` through WebDriver BiDi `script.addPreloadScript`. The script is installed for newly created documents and frames before ordinary VBA-side element lookup begins, allowing transient controls to be handled without waiting for an additional VBA round-trip.
 
 ```VBA
 ' Example: Handle a "Save Successful" popup that might appear after any action
@@ -659,5 +677,4 @@ We utilize BiDi primarily as a "high-speed tunnel" to inject JavaScript, allowin
 ### Summary
 
 By offloading logic to JavaScript, SeleniumVBA remains shielded from communication bottlenecks and complex parsing logic. This ensures a stable, responsive, and robust browser control experience within the VBA environment.
-
 
