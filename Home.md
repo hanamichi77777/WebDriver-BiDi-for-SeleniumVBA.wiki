@@ -49,6 +49,10 @@ In this article, I will introduce particularly powerful and practical major meth
 | | `ExecuteSelectValueByXPath` | Dropdown operation. Allows selection by display text as well as Value. It forcibly triggers events after selection to ensure display changes are triggered. |
 | | `ExecuteSetFileSelectionViaDialog` | Handles file-selection flows where clicking a visible trigger opens a native file chooser and the underlying `input[type=file]` may be short-lived. It captures `input.fileDialogOpened`, applies the selected file(s) with BiDi `input.setFiles`, and then performs SPA synchronization. A completion signal is strongly recommended once site-specific completion evidence is known; without one, the operation can run in ungated discovery mode so the Discovery Log can reveal suitable completion evidence. |
 | | `ExecuteRegisterAutoClickerByXPath` | Uses WebDriver BiDi `script.addPreloadScript` to station a "silent observer" inside the browser. It clicks elements as soon as they appear without waiting for VBA communication. This is useful for high-speed SPA redirects or transient pop-ups. |
+| **Download** | `ExecuteDownloadByXPath` | Clicks one download trigger exactly once and waits for the correlated WebDriver BiDi download transaction to reach the browser-reported terminal state `complete` or `canceled`. It correlates `browsingContext.downloadWillBegin` with the matching `browsingContext.downloadEnd` and does not replay an ambiguous trigger. |
+| | `SetDownloadFolder` | Sets a global download destination for the current browser session through `browser.setDownloadBehavior`. The destination folder must already exist. |
+| | `SetDownloadDenied` | Denies browser downloads through `browser.setDownloadBehavior`. A denied download is still observable through `ExecuteDownloadByXPath` as terminal status `canceled`. |
+| | `ClearDownloadBehavior` | Clears the wrapper-owned global download behavior override and restores the browser/default download policy. Shutdown also performs best-effort cleanup when an override remains active. |
 | **Information Retrieval** | `ExecuteGetTextByXPath` | Returns normalized `textContent` from the first element matching the XPath. Consecutive whitespace is collapsed and leading/trailing whitespace is removed. |
 | | `ExecuteGetAttributeByXPath` | Returns an element attribute. A missing attribute is returned as `Null`, while an existing empty attribute is returned as an empty string. |
 | | `ExecuteGetPropertyByXPath` | Returns a scalar DOM property such as `value`, `checked`, or `selectedIndex`. Strings, Booleans, numbers, and `Null` are supported. |
@@ -219,7 +223,150 @@ bidi.ExecuteRegisterAutoClickerByXPath "//button[text()='Dismiss']"
 bidi.ExecuteClickByXPath "//input[@id='save-records']"
 ```
 
-### 3. Information Retrieval
+### 3. Download
+
+#### ExecuteDownloadByXPath(triggerXPath, [searchTimeoutMs], [timeoutMs], [contextId])
+
+Triggers one browser download and waits for that specific transaction to reach a terminal state using WebDriver BiDi events.
+
+Unlike filesystem polling, this method does not repeatedly check whether a file has appeared on disk or whether a temporary download file has disappeared. Instead, it observes the browser's own download lifecycle:
+
+```text
+Trigger click
+    ↓
+browsingContext.downloadWillBegin
+    ↓
+Accept and correlate this download
+    ↓
+browsingContext.downloadEnd
+    ↓
+status = complete / canceled
+```
+
+The trigger is resolved before the download arm is opened. The wrapper then drains already queued events, arms the owner browsing context, and performs the trigger click exactly once. If the click result is ambiguous because of a transport or protocol failure, the trigger is **not replayed**, because a second click could start a duplicate download.
+
+The wait has two stages:
+
+1. **Start wait:** waits for one correlatable `browsingContext.downloadWillBegin` from the owner context.
+2. **Completion wait:** after the accepted start, waits for the matching `browsingContext.downloadEnd`.
+
+The same public `timeoutMs` value is used for both stages, but the completion timer starts again after the download start is accepted. Therefore, `timeoutMs:=30000` means up to 30 seconds to observe the start and then up to another 30 seconds to observe the matching terminal event.
+
+* **triggerXPath** (String): XPath of the visible element that starts the download.
+* **searchTimeoutMs** (Long): Maximum time to locate the trigger element (Default: 10000 ms).
+* **timeoutMs** (Long): Maximum time for each download wait stage (Default: 30000 ms).
+* **contextId** (String): Optional owner tab, popup, or iframe browsing context.
+
+```VBA
+Dim result As Dictionary
+
+Set result = bidi.ExecuteDownloadByXPath( _
+                "//button[@id='download-report']", _
+                searchTimeoutMs:=5000, _
+                timeoutMs:=30000)
+
+Debug.Print "Status: " & result("status")
+Debug.Print "Suggested filename: " & result("suggestedFilename")
+Debug.Print "Correlation: " & result("correlationMode")
+Debug.Print "Browser-reported path: " & result("filePath")
+```
+
+The returned `Dictionary` contains:
+
+| Key | Meaning |
+| :--- | :--- |
+| `status` | Browser-reported terminal status: `complete` or `canceled`. |
+| `filePath` | Browser-reported filepath from `downloadEnd`, when supplied by the browser. |
+| `suggestedFilename` | Filename suggested when the download began. |
+| `url` | Download URL reported by the browser. |
+| `context` | Browsing context accepted as the owner of the transaction. |
+| `correlationMode` | Correlation mode used by the wrapper. |
+| `downloadId` | Download identifier when supplied and used by the browser. |
+| `navigationId` | Navigation identifier used by the fallback correlation path. |
+| `asyncEventsDroppedSinceArm` | Number of bounded-FIFO event drops observed since the download arm was opened. |
+
+##### Download correlation
+
+The wrapper prefers the browser-provided download identifier when it is available. If it is not available, the transaction can be correlated by the owner browsing context plus navigation identifier.
+
+```text
+Preferred:
+download ID
+
+Fallback:
+context + navigation
+```
+
+A `downloadEnd` event is accepted only when it matches the identity captured from the accepted `downloadWillBegin`. Events from another browsing context do not satisfy the operation.
+
+This matters in current Chromium-based testing because a browser may omit the `download` field while still providing a usable `navigation` identifier. The returned `correlationMode` and Discovery Log make the correlation path visible instead of hiding that implementation detail.
+
+##### Terminal status and filepath
+
+`complete` and `canceled` are treated as browser-authoritative terminal outcomes. A `canceled` result is returned normally in `result("status")`; the wrapper does not infer why the browser canceled the download.
+
+`filePath` is browser-reported information. `ExecuteDownloadByXPath` does **not** treat that value as proof that the file currently exists on disk, has a particular size or hash, or will never be renamed by another process. Perform a separate filesystem check when business logic requires those guarantees.
+
+##### Timeout and multiple-download errors
+
+The method distinguishes the following observation failures:
+
+* **DownloadStartTimeout:** no correlatable owner-context `downloadWillBegin` was accepted within `timeoutMs`.
+* **DownloadCompletionTimeout:** a start was accepted, but no matching `downloadEnd` was accepted within `timeoutMs` after that start.
+* **MultipleDownloadsStarted:** more than one download started in the owner context while the exactly-one operation was active.
+
+For timeout diagnostics, the error text includes the number of asynchronous events dropped since arm and the event-queue depth at the timeout observation point. Queue depth is a mechanical diagnostic only; a value of zero does not prove that no relevant event was ever delayed or lost elsewhere.
+
+If a second owner-context download starts, the operation becomes ambiguous immediately. The wrapper does not silently return success for the first download, does not begin tracking both transactions, and does not replay the trigger.
+
+#### SetDownloadFolder(folderPath)
+
+Sets the global browser download destination for the current browser session using WebDriver BiDi `browser.setDownloadBehavior`.
+
+The folder must already exist. The wrapper resolves and validates the path at the public API boundary before applying the browser-side setting.
+
+```VBA
+Dim downloadFolder As String
+Dim fso As New FileSystemObject
+
+downloadFolder = driver.ResolvePath(".\downloads", False)
+If Not fso.FolderExists(downloadFolder) Then fso.CreateFolder downloadFolder
+
+bidi.SetDownloadFolder downloadFolder
+```
+
+The setting is browser-side state and can outlive a particular WebSocket wrapper connection if it is not cleared.
+
+#### SetDownloadDenied
+
+Globally denies downloads for the current browser session.
+
+```VBA
+bidi.SetDownloadDenied
+
+Dim deniedResult As Dictionary
+Set deniedResult = bidi.ExecuteDownloadByXPath( _
+                        "//button[@id='download-report']")
+
+Debug.Print deniedResult("status")   ' canceled
+```
+
+A resulting `canceled` status is treated as the browser's terminal report. The wrapper does not infer whether a cancellation was caused by this setting, browser policy, user action, security software, or another reason.
+
+#### ClearDownloadBehavior
+
+Clears the wrapper-owned global download behavior override and restores the browser/default download policy.
+
+```VBA
+bidi.ClearDownloadBehavior
+```
+
+Because `browser.setDownloadBehavior` is browser-side state, explicitly clearing it is recommended when the override is no longer needed. `BiDiCommandWrapper.Shutdown` also performs a best-effort clear before disconnecting when this wrapper has changed the download behavior.
+
+The current v3.9 API intentionally exposes only the global behavior used by the validated implementation. More narrowly scoped `userContexts` behavior is not exposed by these convenience methods.
+
+
+### 4. Information Retrieval
 
 The following read-only methods locate the first element matching the XPath and return information from that element. They do not trigger post-action SPA synchronization because they do not change browser state.
 
@@ -308,7 +455,7 @@ Debug.Print cardHtml
 
 This method is useful for diagnostics, saving a structural snapshot, and examining dynamically generated markup.
 
-### 4. Special/Hierarchical Operation (Shadow DOM, iframe & popup/window)
+### 5. Special/Hierarchical Operation (Shadow DOM, iframe & popup/window)
 
 #### ExecuteShadowClick(selectorsArray, [searchTimeoutMs], ..., [contextId])
 
@@ -375,7 +522,7 @@ bidi.ExecuteCloseContext popupContextId
 
 Use `MatchByUrl` instead of `MatchByTitle` when the popup is more reliably identified by its URL. For SPA popups, `document.readyState = "complete"` does not necessarily mean that all asynchronous rendering has finished, so a target-element or SPA-specific wait may still be required after obtaining the Context ID.
 
-### 5. SPA Synchronization Signals
+### 6. SPA Synchronization Signals
 
 Ordinary SPA synchronization waits until network activity and DOM changes become quiet. However, some sites temporarily appear quiet before delayed rendering begins. This interval is called the **settle-to-render gap**.
 
@@ -479,7 +626,7 @@ signal=net:hit,dom:miss
 
 The `quietAtHit=` value shows how much apparent quiet time was discarded when the signal reset the DOM-quiet timer. These records help determine whether the selected signal is appropriate for the target SPA operation.
 
-### 6. Management, Debugging, & AI Collaboration
+### 7. Management, Debugging, & AI Collaboration
 
 During SPA synchronization, continuously changing DOM regions or recurring background requests can prevent the page from being judged idle even after the main operation has completed.
 
@@ -677,4 +824,3 @@ We utilize BiDi primarily as a "high-speed tunnel" to inject JavaScript, allowin
 ### Summary
 
 By offloading logic to JavaScript, SeleniumVBA remains shielded from communication bottlenecks and complex parsing logic. This ensures a stable, responsive, and robust browser control experience within the VBA environment.
-
