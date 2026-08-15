@@ -58,7 +58,12 @@ In this article, I will introduce particularly powerful and practical major meth
 | | `ExecuteGetPropertyByXPath` | Returns a scalar DOM property such as `value`, `checked`, or `selectedIndex`. Strings, Booleans, numbers, and `Null` are supported. |
 | | `ExecuteGetOuterHtmlByXPath` | Returns the complete `outerHTML` of the first element matching the XPath, which is useful for diagnostics and structural inspection. |
 | **Special/Hierarchical** | `GetIframeContextIdByUrl` | **Identifies iframe by URL.** By passing the obtained ID to other methods, you can operate directly inside the frame without using SwitchTo. |
-| | `ExecuteFindWindowContextId` | Finds a popup, new tab, or window by a partial URL or title and returns its `contextId`. It waits internally for the target context, so an external fixed delay is normally unnecessary. |
+| | `ExecuteFindWindowContextId` | Finds an already-created popup, new tab, or window by a partial URL or title and returns its `contextId`. It waits internally for the target context, so an external fixed delay is normally unnecessary. |
+| | `ExecuteOpenNewContextByXPath` | Resolves and clicks one trigger exactly once, captures the newly created top-level browsing context through `browsingContext.contextCreated`, correlates it with the owner context, and returns detailed tab/window metadata. |
+| | `SetMainContextId` | Explicitly pins a surviving top-level browsing context as the wrapper's main context. Child contexts and unknown context IDs are rejected. |
+| | `GetMainContextId` | Returns the currently pinned main browsing context. If that pinned context has been destroyed, the wrapper reports the lost-main-context state rather than silently switching to another window. |
+| | `ExecuteGetTitleByContextId` | Reads `document.title` from an explicitly specified browsing context without changing the wrapper's pinned main context. |
+| | `ExecuteCloseContext` | Closes the specified browsing context. Closing the pinned main context also clears the wrapper's current main-context binding. |
 | | `ExecuteShadowClick` | Recursively searches and penetrates hidden **Shadow DOM** using an array of CSS selectors. This enables operation of modern sites with Web Components structures. |
 | **SPA Synchronization** | `ArmContentSignal` | Opens a one-shot completion gate when the subtree of an **existing element is rewritten**. This prevents the SPA wait from ending before delayed rendering begins. |
 | | `ArmNetworkSignal` | Opens a one-shot completion gate when a matching API response arrives. This is useful when a specific response provides reliable evidence that an operation has completed. |
@@ -363,7 +368,7 @@ bidi.ClearDownloadBehavior
 
 Because `browser.setDownloadBehavior` is browser-side state, explicitly clearing it is recommended when the override is no longer needed. `BiDiCommandWrapper.Shutdown` also performs a best-effort clear before disconnecting when this wrapper has changed the download behavior.
 
-The current v3.9 API intentionally exposes only the global behavior used by the validated implementation. More narrowly scoped `userContexts` behavior is not exposed by these convenience methods.
+The current v4.0 API intentionally exposes only the global behavior used by the validated implementation. More narrowly scoped `userContexts` behavior is not exposed by these convenience methods.
 
 
 ### 4. Information Retrieval
@@ -521,6 +526,112 @@ bidi.ExecuteCloseContext popupContextId
 ```
 
 Use `MatchByUrl` instead of `MatchByTitle` when the popup is more reliably identified by its URL. For SPA popups, `document.readyState = "complete"` does not necessarily mean that all asynchronous rendering has finished, so a target-element or SPA-specific wait may still be required after obtaining the Context ID.
+
+#### ExecuteOpenNewContextByXPath(triggerXPath, [searchTimeoutMs], [timeoutMs], [ownerContextId])
+
+Captures the **new top-level browsing context caused by one specific trigger click**. This is different from `ExecuteFindWindowContextId`, which searches the current context tree by URL or title after a popup or window already exists.
+
+The operation is intentionally transaction-like:
+
+1. Resolves `triggerXPath` before opening the capture boundary.
+2. Snapshots the current top-level browsing contexts and records the owner context.
+3. Arms observation for `browsingContext.contextCreated`.
+4. Performs one trusted click on the trigger.
+5. Accepts a newly created top-level context when it can be correlated with the owner.
+6. Returns the captured context metadata without automatically changing the wrapper's pinned main context.
+
+When `originalOpener` is present in the BiDi event, it must match the armed owner context. A context opened by an unrelated page is ignored. When `originalOpener` is unavailable, the wrapper falls back to a baseline-difference strategy and accepts only a top-level context that did not exist before the trigger.
+
+```VBA
+Dim opened As Dictionary
+Dim newContextId As String
+
+Set opened = bidi.ExecuteOpenNewContextByXPath( _
+                 "//*[@id='open-window']", _
+                 searchTimeoutMs:=5000, _
+                 timeoutMs:=10000)
+
+newContextId = CStr(opened("context"))
+
+Debug.Print "Context: " & newContextId
+Debug.Print "Kind: " & CStr(opened("kind"))
+Debug.Print "Correlation: " & CStr(opened("correlation"))
+Debug.Print "Original opener: " & CStr(opened("originalOpener"))
+```
+
+* **triggerXPath** (String): XPath of the element that opens the new tab or window.
+* **searchTimeoutMs** (Long): Maximum time to resolve the trigger element (Default: 10000 ms).
+* **timeoutMs** (Long): Maximum time to capture the new top-level context after the trigger is clicked (Default: 10000 ms).
+* **ownerContextId** (String): Optional context that owns the trigger. When omitted, the wrapper resolves the current target context.
+
+The returned `Dictionary` contains:
+
+| Key | Meaning |
+| :--- | :--- |
+| `context` | Captured top-level browsing context ID. |
+| `url` | URL reported by the `contextCreated` event. |
+| `originalOpener` | Browser-reported opener context ID, when available. |
+| `clientWindow` | Browser-reported client-window ID of the captured context, when available. |
+| `ownerContext` | Context ID that owned the trigger. |
+| `ownerClientWindow` | Client-window ID of the owner, when available. |
+| `correlation` | Correlation mode: `originalOpener` or `baseline-diff`. |
+| `candidateCount` | Number of matching new top-level candidates observed for the single trigger. |
+| `foreignIgnored` | Number of new contexts ignored because their opener did not match the owner. |
+| `kind` | `tab`, `window`, or `unknown`. When both client-window IDs are available, equal IDs mean `tab`; different IDs mean `window`. |
+
+The method follows an **exactly-one-trigger / exactly-one-new-context** contract. It does not replay the trigger after an ambiguous failure. If multiple matching top-level contexts appear, lifecycle events are lost after the arm boundary, or the captured context is destroyed before capture completes, the wrapper raises an error instead of guessing which context should be returned.
+
+#### Main-context pinning: SetMainContextId / GetMainContextId
+
+Opening or capturing another top-level context does **not** silently make it the wrapper's main context. Use `SetMainContextId` when subsequent calls that omit `contextId` should operate against a different top-level context.
+
+```VBA
+Dim originalContext As String
+Dim opened As Dictionary
+Dim newWindowContext As String
+
+originalContext = bidi.GetMainContextId()
+
+Set opened = bidi.ExecuteOpenNewContextByXPath( _
+                 "//*[@id='open-window']")
+
+newWindowContext = CStr(opened("context"))
+
+' Operate explicitly without changing the main context.
+Debug.Print bidi.ExecuteGetTitleByContextId(newWindowContext)
+
+' Pin the new window only when that is intentionally desired.
+bidi.SetMainContextId newWindowContext
+Debug.Print "Pinned main: " & bidi.GetMainContextId()
+
+' Restore the original owner before closing the new window.
+bidi.SetMainContextId originalContext
+bidi.ExecuteCloseContext newWindowContext
+```
+
+`SetMainContextId` validates the current browsing-context tree and accepts only an existing **top-level** context. An iframe/child context cannot be pinned as the main context.
+
+The wrapper also tracks destruction of the pinned main context. If that context disappears, `GetMainContextId` reports the lost-main-context condition and requires an explicit `SetMainContextId` to a surviving top-level context rather than silently choosing another tab or window. This avoids accidental retargeting when multiple top-level contexts exist.
+
+#### ExecuteGetTitleByContextId(contextId)
+
+Returns the `document.title` of the explicitly specified browsing context. It is useful for inspecting a captured tab or window without changing the wrapper's main-context pin.
+
+```VBA
+Debug.Print bidi.ExecuteGetTitleByContextId(newContextId)
+```
+
+#### ExecuteCloseContext(contextId)
+
+Closes the specified browsing context through `browsingContext.close`.
+
+```VBA
+bidi.ExecuteCloseContext newContextId
+```
+
+If the closed context is the currently pinned main context, the wrapper clears that binding. When other top-level contexts remain, explicitly select the intended survivor with `SetMainContextId`.
+
+> **Choosing between the two window APIs:** Use `ExecuteFindWindowContextId` when you need to locate an existing top-level context by URL or title. Use `ExecuteOpenNewContextByXPath` when one known click is expected to create exactly one new tab or window and you want that creation to be correlated with the triggering context.
 
 ### 6. SPA Synchronization Signals
 
@@ -823,4 +934,4 @@ We utilize BiDi primarily as a "high-speed tunnel" to inject JavaScript, allowin
 
 ### Summary
 
-By offloading logic to JavaScript, SeleniumVBA remains shielded from communication bottlenecks and complex parsing logic. This ensures a stable, responsive, and robust browser control experience within the VBA environment.
+By offloading logic to JavaScript, SeleniumVBA remains shielded from communication bottlenecks and complex parsing logic. This ensures a stable, responsive, and robust browser control experience within the VBA environment.ience within the VBA environment.
