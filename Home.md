@@ -34,19 +34,21 @@ With driver
 
 # 2 Wrapper Functions
 
-In this article, I will introduce particularly powerful and practical major methods from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
+In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
+
+This page reflects the **v4.1** API and runtime behavior.
 
 ---
 
-## 📋 Key Method List
+## 📋 Key API List
 
-| Category | Method Name | Overview (Detailed Version) |
+| Category | API Name | Overview (Detailed Version) |
 | :--- | :--- | :--- |
-| **Navigation** | `ExecuteNavigateAndGetStatus` | Checks HTTP status after URL transition. An SPA synchronization engine waits until communication (Net) and rendering (DOM) stop, suppressing errors immediately after transition. |
+| **Navigation** | `ExecuteNavigateAndGetStatus` | Navigates and, by default, returns the actual correlated HTTP status of the main document. Missing HTTP-status correlation or navigation failure is surfaced as an error; `requireHttpStatus:=False` performs navigation without status capture and returns an empty string. |
 | | `ExecuteTraverseHistory` | Moves backward or forward through browsing history by a signed delta. After the BiDi command returns, the wrapper performs bounded URL/SPA synchronization without replaying an ambiguous state-changing traversal. |
 | **Element Operation** | `ExecuteClickByXPath` | Scrolls into the display area, focuses, and clicks. It automatically waits for communication to stabilize after the action, enabling extremely stable operation. |
-| | `ExecuteInputValueByXPath` | Simulates input using `execCommand`. This ensures state updates in React, etc., solving the problem where values are not reflected. |
-| | `ExecuteSelectValueByXPath` | Dropdown operation. Allows selection by display text as well as Value. It forcibly triggers events after selection to ensure display changes are triggered. |
+| | `ExecuteInputValueByXPath` | Performs guarded text input for modern controlled inputs. The default path inserts text character by character after focus/target validation; optional native WebDriver BiDi key actions are also available. |
+| | `ExecuteSelectValueByXPath` | Operates both standard `<select>` elements and custom dropdowns exposing visible `role="option"` items. Standard selects support Value or display-text selection; custom options are resolved strictly by visible text. |
 | | `ExecuteSetFileSelectionViaDialog` | Handles file-selection flows where clicking a visible trigger opens a native file chooser and the underlying `input[type=file]` may be short-lived. It captures `input.fileDialogOpened`, applies the selected file(s) with BiDi `input.setFiles`, and then performs SPA synchronization. A completion signal is strongly recommended once site-specific completion evidence is known; without one, the operation can run in ungated discovery mode so the Discovery Log can reveal suitable completion evidence. |
 | | `ExecuteRegisterAutoClickerByXPath` | Uses WebDriver BiDi `script.addPreloadScript` to station a "silent observer" inside the browser. It clicks elements as soon as they appear without waiting for VBA communication. This is useful for high-speed SPA redirects or transient pop-ups. |
 | **Download** | `ExecuteDownloadByXPath` | Clicks one download trigger exactly once and waits for the correlated WebDriver BiDi download transaction to reach the browser-reported terminal state `complete` or `canceled`. It correlates `browsingContext.downloadWillBegin` with the matching `browsingContext.downloadEnd` and does not replay an ambiguous trigger. |
@@ -71,33 +73,43 @@ In this article, I will introduce particularly powerful and practical major meth
 | **Management/Optimization** | `AddIdleIgnoreSelector` | Excludes DOM mutations inside elements matching a CSS selector from SPA-idle detection. This is useful for clocks, animations, and other continuously updated regions that are unrelated to operation completion. |
 | | `AddIdleIgnoreNetworkPattern` | Excludes matching network requests from SPA-idle detection. Because the requests are not blocked, telemetry and high-frequency background traffic can be ignored without changing page behavior. |
 | | `ExecuteEnableResourceBlocking` | Blocks the loading of images, ads, etc. Minimizes network load and dramatically improves execution speed. |
-| | `ExecuteWebExtensionInstall` | **Installs Chrome extensions dynamically.** Allows integration of ad blockers or custom tools to extend browser functionality through the program. |
+| | `ExecuteWebExtensionInstall` | **Installs a browser extension dynamically** through WebDriver BiDi `webExtension.install`, with protocol-response validation. |
+| | `AllowUiPump` | Controls guarded Office `DoEvents` during connection and command-correlation waits. Default: `False`. Set to `True` only when UI responsiveness is required during long synchronous waits and VBA re-entry is acceptable. |
 | **AI Collaboration** | `StartDiscoveryLog` | Records browser communication, errors, DOM changes, and SPA signal activity in detail. Outputs "AI-Ready" logs that LLMs such as Gemini or ChatGPT can use to diagnose causes and propose suitable wait conditions. |
 | | `StopAndSaveDiscoveryLog` | Drains queued events, stops Discovery Log recording, and saves the result as a UTF-8 file without a BOM. The specified output file is overwritten if it already exists. |
 
 ---
 
-## 🛠 Detailed Explanation of Each Method
+## 🛠 Detailed Explanation of Each Major API
 
 ### 1. Navigation
 
-#### ExecuteNavigateAndGetStatus(targetUrl, [waitNetworkIdle], [contextId])
+#### ExecuteNavigateAndGetStatus(targetUrl, [waitNetworkIdle], [minStableMs], [maxTimeoutMs], [contextId], [requireHttpStatus])
 
-Navigates to the specified URL and returns success/failure (e.g., 200: Success, 500: Failure) based on the HTTP status code. **The internal SPA synchronization engine, which waits until both "network communication" and "DOM changes" stop**, dramatically suppresses element-not-found errors immediately after navigation.
+Navigates to the specified URL. With `requireHttpStatus:=True` (Default), the wrapper temporarily observes `network.responseStarted`, correlates it with the navigation, and returns the **actual HTTP status of the main document as a String**. HTTP responses such as `"404"` are returned normally; navigation failures and cases where a real correlated HTTP status cannot be obtained raise an error instead of fabricating `"500"`.
+
+When `waitNetworkIdle:=True`, the wrapper also performs its bounded SPA synchronization after the navigation. When `requireHttpStatus:=False`, HTTP-status capture is skipped; the navigation and optional settlement still run, and the method returns an empty string.
 
 * **targetUrl** (String): Destination URL.
-* **waitNetworkIdle** (Boolean): Whether to wait until communication and DOM are completely stationary (Default: True).
-* **contextId** (String): Used to specify a target tab or frame.
+* **waitNetworkIdle** (Boolean): Whether to perform post-navigation SPA synchronization (Default: True).
+* **minStableMs** (Long): Required quiet period after network and DOM activity stop (Default: 500 ms).
+* **maxTimeoutMs** (Long): Maximum time allowed for the post-navigation synchronization (Default: 10000 ms; sanitized up to 600000 ms).
+* **contextId** (String): Optional target tab or frame context.
+* **requireHttpStatus** (Boolean): Whether a real correlated main-document HTTP status is required (Default: True). If False, the method returns `""`.
 
 ```VBA
-Dim status As Long
+Dim status As String
 
 status = bidi.ExecuteNavigateAndGetStatus("https://example.com/dashboard")
 
-If status = 200 Then
-    Debug.Print "Transition and SPA rendering successful"
+If status = "200" Then
+    Debug.Print "Navigation and SPA rendering successful"
+Else
+    Debug.Print "HTTP status: " & status
 End If
 ```
+
+> **v4.1 note:** This method no longer uses synthetic `"200"` / `"500"` results. A protocol/navigation failure is raised as an error, while an actual HTTP error response such as `404` is returned as its real status.
 
 #### ExecuteTraverseHistory(delta, [waitNetworkIdle], [minStableMs], [maxTimeoutMs], [contextId])
 
@@ -136,25 +148,40 @@ Ensures execution in the order of "Auto-scroll to view" → "Focus" → "Click".
 bidi.ExecuteClickByXPath "//button[@id='submit-order']"
 ```
 
-#### ExecuteInputValueByXPath(xpath, valueToSet, [searchTimeoutMs], [waitNetworkIdle], ..., [contextId])
+#### ExecuteInputValueByXPath(xpath, valueToSet, [searchTimeoutMs], [waitNetworkIdle], [minStableMs], [maxTimeoutMs], [contextId], [useKeyEvents], [useNativeKeys])
 
-By internally utilizing JavaScript's `execCommand('insertText')`, it generates events equivalent to a human typing on a keyboard. This solves the issue where frameworks like React or Vue do not recognize simple `.value` overwrites because their internal state is not updated.
+Inputs text while protecting against stale or replaced input targets. The default `useKeyEvents:=True` path focuses the control and inserts the requested text character by character, allowing controlled inputs to observe progressive changes instead of relying on a single `.value` overwrite.
+
+If `useNativeKeys:=True`, the method uses WebDriver BiDi `input.performActions` for native key input. If `useKeyEvents:=False`, it uses the historical JavaScript `execCommand`/fallback input path. `useNativeKeys` takes precedence when both options are specified.
 
 ```VBA
-' Input that ensures validation in React, etc. is triggered
+' Default guarded character-by-character input
 bidi.ExecuteInputValueByXPath "//input[@id='username']", "vba_user"
+
+' Optional native WebDriver BiDi key actions
+bidi.ExecuteInputValueByXPath _
+    "//input[@id='username']", _
+    "vba_user", _
+    useNativeKeys:=True
 ```
 
-#### ExecuteSelectValueByXPath(xpath, valueOrText, [selectByText], ..., [contextId])
+#### ExecuteSelectValueByXPath(xpath, valueOrText, [selectByText], [searchTimeoutMs], [waitNetworkIdle], [maxTimeoutMs], [contextId])
 
-Operates a dropdown (`select` element). Items can be selected not only by the internal Value but also by the text visible on the screen. It automatically triggers the necessary events after selection.
+Operates both standard HTML `<select>` elements and custom dropdown controls.
+
+For a standard `<select>`, the method can select by internal Value or by displayed text and dispatches the required change/input events. For a non-`select` dropdown, it opens the control and resolves a **unique visible `role="option"`** whose normalized text exactly matches `valueOrText`; ambiguous visible matches are rejected instead of guessed.
 
 ```VBA
-' Select item by displayed text (March 2026)
+' Standard <select>: select by displayed text
 bidi.ExecuteSelectValueByXPath _
     "//select[@name='calselect']", _
     "2026年03月", _
     True
+
+' Custom dropdown: open the control and choose a unique visible role=option
+bidi.ExecuteSelectValueByXPath _
+    "//*[@id='country-dropdown']", _
+    "Japan"
 ```
 
 #### ExecuteSetFileSelectionViaDialog(triggerXPath, filePaths, [searchTimeoutMs], [fileDialogTimeoutMs], [minStableMs], [maxTimeoutMs], [contextId])
@@ -368,7 +395,7 @@ bidi.ClearDownloadBehavior
 
 Because `browser.setDownloadBehavior` is browser-side state, explicitly clearing it is recommended when the override is no longer needed. `BiDiCommandWrapper.Shutdown` also performs a best-effort clear before disconnecting when this wrapper has changed the download behavior.
 
-The current v4.0 API intentionally exposes only the global behavior used by the validated implementation. More narrowly scoped `userContexts` behavior is not exposed by these convenience methods.
+The current v4.1 API intentionally exposes only the global behavior used by the validated implementation. More narrowly scoped `userContexts` behavior is not exposed by these convenience methods.
 
 
 ### 4. Information Retrieval
@@ -641,17 +668,17 @@ The following three methods add explicit completion evidence to the next SPA syn
 
 | API | Completion Evidence | Trigger Type |
 | :--- | :--- | :--- |
-| `ArmContentSignal(xpath)` | An existing element's subtree is rewritten | Edge |
-| `ArmNetworkSignal(pattern)` | A matching API response arrives | Event |
-| `ArmVisibilitySignal(xpath)` | A new or hidden element becomes visible | Level, latched |
+| `ArmContentSignal(xpath, [includeAttributes], [contextId])` | An existing element's subtree is rewritten | Edge |
+| `ArmNetworkSignal(pattern, [contextId])` | A matching API response arrives | Event |
+| `ArmVisibilitySignal(xpath, [contextId])` | A new or hidden element becomes visible | Level, latched |
 
 When a signal is detected, the DOM-quiet timer is reset. The wrapper then observes a complete `minStableMs` quiet period after the signal. This prevents the wait from ending during the settle-to-render gap without requiring a larger fixed wait threshold.
 
 Signals are one-shot. They are consumed when the next SPA-idle wait ends, regardless of whether the operation succeeds or times out. No separate signal timeout is added; the operation's existing `maxTimeoutMs` remains the single deadline.
 
-#### ArmContentSignal(xpath)
+#### ArmContentSignal(xpath, [includeAttributes], [contextId])
 
-Monitors the subtree of an existing element and opens the completion gate when that subtree is rewritten.
+Monitors the subtree of an existing element and opens the completion gate when that subtree is rewritten. By default, child-list and character-data changes count; set `includeAttributes:=True` when attribute changes should also satisfy the signal. `contextId` can explicitly bind the signal to a tab or frame.
 
 This is suitable for existing tables, lists, grids, or result containers whose contents are replaced after an operation.
 
@@ -665,9 +692,9 @@ bidi.ExecuteClickByXPath yearTabXPath
 
 The target element must already exist when the signal is armed. A missing target or invalid XPath raises an error immediately instead of silently degrading to an ungated wait.
 
-#### ArmNetworkSignal(pattern)
+#### ArmNetworkSignal(pattern, [contextId])
 
-Opens the completion gate when a matching API response is received through the WebDriver BiDi `network.responseCompleted` event.
+Opens the completion gate when a matching API response is received through the WebDriver BiDi `network.responseCompleted` event. `contextId` can explicitly bind the signal to the intended tab or frame.
 
 The pattern uses the same notation as `AddIdleIgnoreNetworkPattern`. Matching is performed before Discovery Log or recorder filtering, so a filtered response can still be used as completion evidence.
 
@@ -680,9 +707,9 @@ bidi.ExecuteClickByXPath searchButtonXPath
 
 This method is useful when a specific API response provides clearer completion evidence than general network-idle detection.
 
-#### ArmVisibilitySignal(xpath)
+#### ArmVisibilitySignal(xpath, [contextId])
 
-Opens the completion gate when an element matching the XPath becomes visible.
+Opens the completion gate when an element matching the XPath becomes visible. `contextId` can explicitly bind the signal to the intended tab or frame.
 
 This is suitable for result panels, completion messages, dialogs, buttons, and other controls that appear after an asynchronous operation.
 
@@ -832,6 +859,24 @@ bidi.ExecuteWebExtensionInstall _
     "aapbdbdomjkkjkaonfhkkikfgjllcleb\2.0.16_0"
 ```
 
+#### AllowUiPump
+
+Controls whether guarded Office `DoEvents` calls are allowed while the communicator is waiting for a connection or for a matching command response.
+
+The v4.1 default is `False`, preserving non-reentrant command-correlation behavior. With the default setting, a long synchronous command can leave Excel temporarily unresponsive while VBA owns the correlation wait. The browser-side operation timeout can be configured up to 600000 ms, and the communicator's command-correlation ceiling is 605000 ms (600 seconds plus a 5-second response margin).
+
+Set `AllowUiPump = True` only when keeping the Office UI responsive during long command waits is more important than preserving the non-reentrant wait model. Enabling it allows worksheet events, ActiveX handlers, `OnTime`, and other VBA callbacks to run while a command is in progress; nested operations may therefore be rejected by the wrapper/communicator re-entry guards.
+
+```VBA
+' Default: non-pumping correlation waits
+Debug.Print bidi.AllowUiPump   ' False
+
+' Opt in when UI responsiveness is required during long waits
+bidi.AllowUiPump = True
+```
+
+This setting applies to guarded connection/command waits. Short Discovery Log recording through `RecordEventsForSeconds` retains its own UI-yield behavior.
+
 #### StartDiscoveryLog([excludeImagesAndCss])
 
 Records events occurring inside the browser in an "AI-decipherable format." By feeding the saved logs to Gemini or ChatGPT, you can achieve "AI-Ready" debugging where error causes and suitable synchronization conditions can be analyzed.
@@ -854,11 +899,11 @@ bidi.StartDiscoveryLog excludeImagesAndCss:=True
 
 Recording continues until `StopAndSaveDiscoveryLog` is called.
 
-#### StopAndSaveDiscoveryLog(filePath)
+#### StopAndSaveDiscoveryLog([filePath])
 
 Stops Discovery Log recording and saves the captured timeline to the specified file. Before recording is disabled, the method drains queued events so that events already received by the communicator are not omitted from the saved log.
 
-* **filePath** (String): Full path of the output log file. If the file already exists, it is overwritten.
+* **filePath** (String): Optional output path (Default: `.\discovery_log.txt`). Relative paths are resolved against the document/project location. If the file already exists, it is overwritten.
 
 The log is saved as UTF-8 without a byte-order mark (BOM) and includes the analysis request, configuration details, signal diagnostics, suppressed-noise summary, and the recorded timeline.
 
@@ -910,7 +955,9 @@ The greatest challenge in VBA automation is the "Excel is not responding" state 
 
 A typical sequence—Find Element → Get Coordinates → Scroll → Click—requires at least four round-trips if executed using individual BiDi commands.
 
-By wrapping this logic into a single JavaScript snippet and sending it via `script.callFunction`, the entire process is completed internally by the browser. VBA only needs to send one command and wait for a single "success" response, significantly reducing the risk of UI freezing.
+By wrapping this logic into a single JavaScript snippet and sending it via `script.callFunction`, the entire process is completed internally by the browser. VBA only needs to send one command and wait for a single response, significantly reducing round-trips and the risk of UI stalls.
+
+In v4.1, command-correlation waits intentionally do **not** pump Office messages by default (`AllowUiPump=False`). This avoids unexpected VBA re-entry. For unusually long synchronous commands, callers can explicitly set `bidi.AllowUiPump = True` when UI responsiveness is required and re-entry is acceptable.
 
 ### 2. Minimizing Data "Translation" Costs
 
@@ -934,4 +981,4 @@ We utilize BiDi primarily as a "high-speed tunnel" to inject JavaScript, allowin
 
 ### Summary
 
-By offloading logic to JavaScript, SeleniumVBA remains shielded from communication bottlenecks and complex parsing logic. This ensures a stable, responsive, and robust browser control experience within the VBA environment.ience within the VBA environment.
+By offloading suitable logic to JavaScript, SeleniumVBA reduces communication bottlenecks and complex VBA-side parsing while retaining explicit control over synchronization, timeouts, and Office UI pumping. This provides a robust browser-control model for the VBA environment without relying on fixed delays.
