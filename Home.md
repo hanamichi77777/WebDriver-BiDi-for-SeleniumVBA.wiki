@@ -36,7 +36,7 @@ With driver
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v4.1** API and runtime behavior.
+This page reflects the **v4.2** API and runtime behavior.
 
 ---
 
@@ -51,9 +51,9 @@ This page reflects the **v4.1** API and runtime behavior.
 | | `ExecuteSelectValueByXPath` | Operates both standard `<select>` elements and custom dropdowns exposing visible `role="option"` items. Standard selects support Value or display-text selection; custom options are resolved strictly by visible text. |
 | | `ExecuteSetFileSelectionViaDialog` | Handles file-selection flows where clicking a visible trigger opens a native file chooser and the underlying `input[type=file]` may be short-lived. It captures `input.fileDialogOpened`, applies the selected file(s) with BiDi `input.setFiles`, and then performs SPA synchronization. A completion signal is strongly recommended once site-specific completion evidence is known; without one, the operation can run in ungated discovery mode so the Discovery Log can reveal suitable completion evidence. |
 | | `ExecuteRegisterAutoClickerByXPath` | Uses WebDriver BiDi `script.addPreloadScript` to station a "silent observer" inside the browser. It clicks elements as soon as they appear without waiting for VBA communication. This is useful for high-speed SPA redirects or transient pop-ups. |
-| **Download** | `ExecuteDownloadByXPath` | Clicks one download trigger exactly once and waits for the correlated WebDriver BiDi download transaction to reach the browser-reported terminal state `complete` or `canceled`. It correlates `browsingContext.downloadWillBegin` with the matching `browsingContext.downloadEnd` and does not replay an ambiguous trigger. |
+| **Download** | `ExecuteDownloadsByXPath` | Executes one or more download triggers through a unified batch API. Each accepted `browsingContext.downloadWillBegin` is correlated with its matching `browsingContext.downloadEnd`; single and multiple downloads use the same result structure, and ambiguous trigger outcomes are not replayed. |
 | | `SetDownloadFolder` | Sets a global download destination for the current browser session through `browser.setDownloadBehavior`. The destination folder must already exist. |
-| | `SetDownloadDenied` | Denies browser downloads through `browser.setDownloadBehavior`. A denied download is still observable through `ExecuteDownloadByXPath` as terminal status `canceled`. |
+| | `SetDownloadDenied` | Denies browser downloads through `browser.setDownloadBehavior`. A denied transaction remains observable through `ExecuteDownloadsByXPath` with transaction status `canceled`; the enclosing batch reports `failed` when any accepted transaction is canceled. |
 | | `ClearDownloadBehavior` | Clears the wrapper-owned global download behavior override and restores the browser/default download policy. Shutdown also performs best-effort cleanup when an override remains active. |
 | **Information Retrieval** | `ExecuteGetTextByXPath` | Returns normalized `textContent` from the first element matching the XPath. Consecutive whitespace is collapsed and leading/trailing whitespace is removed. |
 | | `ExecuteGetAttributeByXPath` | Returns an element attribute. A missing attribute is returned as `Null`, while an existing empty attribute is returned as an empty string. |
@@ -109,7 +109,7 @@ Else
 End If
 ```
 
-> **v4.1 note:** This method no longer uses synthetic `"200"` / `"500"` results. A protocol/navigation failure is raised as an error, while an actual HTTP error response such as `404` is returned as its real status.
+> This method returns the real correlated main-document HTTP status. It does not synthesize `"200"` / `"500"` results: protocol or navigation failures are raised as errors, while an actual HTTP error response such as `404` is returned as its real status.
 
 #### ExecuteTraverseHistory(delta, [waitNetworkIdle], [minStableMs], [maxTimeoutMs], [contextId])
 
@@ -257,69 +257,120 @@ bidi.ExecuteClickByXPath "//input[@id='save-records']"
 
 ### 3. Download
 
-#### ExecuteDownloadByXPath(triggerXPath, [searchTimeoutMs], [timeoutMs], [contextId])
+#### ExecuteDownloadsByXPath(triggerXpaths, [searchTimeoutMs], [timeoutMs], [contextId])
 
-Triggers one browser download and waits for that specific transaction to reach a terminal state using WebDriver BiDi events.
+Executes one or more browser-download triggers and observes the resulting transactions through WebDriver BiDi events.
 
-Unlike filesystem polling, this method does not repeatedly check whether a file has appeared on disk or whether a temporary download file has disappeared. Instead, it observes the browser's own download lifecycle:
+The method accepts a single XPath String, a Variant array, or a `Collection` of non-empty XPath strings. Single and multiple downloads use the same execution path and return the same batch-shaped `Dictionary`.
+
+Before any trigger is clicked, every XPath is resolved. The wrapper then arms one owner-context download batch and dispatches the resolved triggers sequentially through trusted clicks. It does not wait for each transfer to finish before dispatching the next trigger, so previously started downloads may remain active while later triggers are clicked.
 
 ```text
-Trigger click
+Resolve all trigger XPaths
     ↓
-browsingContext.downloadWillBegin
+Arm one download batch
     ↓
-Accept and correlate this download
+Trusted click A
+Trusted click B
+Trusted click C
     ↓
-browsingContext.downloadEnd
+Correlate downloadWillBegin events
     ↓
-status = complete / canceled
+Wait for every accepted downloadEnd
+    ↓
+Return one batch result
 ```
 
-The trigger is resolved before the download arm is opened. The wrapper then drains already queued events, arms the owner browsing context, and performs the trigger click exactly once. If the click result is ambiguous because of a transport or protocol failure, the trigger is **not replayed**, because a second click could start a duplicate download.
+The wrapper drains pending events between trigger clicks. If a click has an ambiguous or failed outcome, that trigger is not replayed and later triggers are not blindly dispatched.
 
-The wait has two stages:
-
-1. **Start wait:** waits for one correlatable `browsingContext.downloadWillBegin` from the owner context.
-2. **Completion wait:** after the accepted start, waits for the matching `browsingContext.downloadEnd`.
-
-The same public `timeoutMs` value is used for both stages, but the completion timer starts again after the download start is accepted. Therefore, `timeoutMs:=30000` means up to 30 seconds to observe the start and then up to another 30 seconds to observe the matching terminal event.
-
-* **triggerXPath** (String): XPath of the visible element that starts the download.
-* **searchTimeoutMs** (Long): Maximum time to locate the trigger element (Default: 10000 ms).
-* **timeoutMs** (Long): Maximum time for each download wait stage (Default: 30000 ms).
+* **triggerXpaths** (Variant): One XPath String, a Variant array, or a `Collection` of non-empty XPath strings.
+* **searchTimeoutMs** (Long): Maximum time to locate each trigger element (Default: 10000 ms).
+* **timeoutMs** (Long): Maximum time for the batch-start stage and, separately, for the batch-completion stage (Default: 30000 ms).
 * **contextId** (String): Optional owner tab, popup, or iframe browsing context.
 
 ```VBA
 Dim result As Dictionary
 
-Set result = bidi.ExecuteDownloadByXPath( _
-                "//button[@id='download-report']", _
-                searchTimeoutMs:=5000, _
-                timeoutMs:=30000)
-
-Debug.Print "Status: " & result("status")
-Debug.Print "Suggested filename: " & result("suggestedFilename")
-Debug.Print "Correlation: " & result("correlationMode")
-Debug.Print "Browser-reported path: " & result("filePath")
+' Single download
+Set result = bidi.ExecuteDownloadsByXPath( _
+                 "//button[@id='download-report']", _
+                 searchTimeoutMs:=5000, _
+                 timeoutMs:=30000)
 ```
 
-The returned `Dictionary` contains:
+```VBA
+Dim result As Dictionary
+
+' Multiple independent download triggers
+Set result = bidi.ExecuteDownloadsByXPath( _
+                 Array( _
+                     "//*[@id='download-a']", _
+                     "//*[@id='download-b']", _
+                     "//*[@id='download-c']"), _
+                 searchTimeoutMs:=5000, _
+                 timeoutMs:=30000)
+```
+
+##### Batch result
+
+The returned outer `Dictionary` contains:
 
 | Key | Meaning |
 | :--- | :--- |
-| `status` | Browser-reported terminal status: `complete` or `canceled`. |
-| `filePath` | Browser-reported filepath from `downloadEnd`, when supplied by the browser. |
+| `status` | `complete` only when every accepted transaction reports `complete`; otherwise `failed` when one or more accepted transactions report `canceled`. |
+| `expectedCount` | Number of normalized trigger XPaths supplied to the batch. |
+| `dispatchCount` | Number of trusted trigger clicks actually dispatched. |
+| `startedCount` | Number of accepted correlatable `downloadWillBegin` transactions. |
+| `terminalCount` | Number of accepted transactions that reached `complete` or `canceled`. |
+| `completeCount` | Number of accepted transactions that ended with `complete`. |
+| `canceledCount` | Number of accepted transactions that ended with `canceled`. |
+| `context` | Browsing context that owns the batch. |
+| `asyncEventsDroppedSinceArm` | Number of relevant bounded-FIFO event drops observed since the batch was armed. |
+| `downloads` | A nested `Dictionary` containing the accepted per-download transactions, keyed by correlation key. |
+
+Each entry in `result("downloads")` contains transaction information such as:
+
+| Key | Meaning |
+| :--- | :--- |
+| `correlationKey` | Internal key used to identify the accepted transaction. |
+| `correlationMode` | Correlation mode used by the wrapper. |
+| `context` | Browsing context associated with the transaction. |
+| `downloadId` | Browser-provided download identifier when available. |
+| `navigationId` | Navigation identifier used by the fallback correlation path when available. |
 | `suggestedFilename` | Filename suggested when the download began. |
 | `url` | Download URL reported by the browser. |
-| `context` | Browsing context accepted as the owner of the transaction. |
-| `correlationMode` | Correlation mode used by the wrapper. |
-| `downloadId` | Download identifier when supplied and used by the browser. |
-| `navigationId` | Navigation identifier used by the fallback correlation path. |
-| `asyncEventsDroppedSinceArm` | Number of bounded-FIFO event drops observed since the download arm was opened. |
+| `state` | Internal transaction state. |
+| `startedSeen` | Whether the matching start event was accepted. |
+| `endSeen` | Whether the matching terminal event was accepted. |
+| `status` | Browser-reported terminal status, normally `complete` or `canceled`. |
+| `filePath` | Browser-reported filepath from `downloadEnd`, when supplied by the browser. |
+
+```VBA
+Dim downloads As Dictionary
+Dim tx As Dictionary
+Dim key As Variant
+
+Set downloads = result("downloads")
+
+Debug.Print "Batch status: " & result("status")
+Debug.Print "Complete: " & result("completeCount")
+Debug.Print "Canceled: " & result("canceledCount")
+
+For Each key In downloads.Keys
+    Set tx = downloads(key)
+
+    Debug.Print "File: " & tx("suggestedFilename")
+    Debug.Print "Status: " & tx("status")
+    Debug.Print "Correlation: " & tx("correlationMode")
+    Debug.Print "Path: " & tx("filePath")
+Next key
+```
 
 ##### Download correlation
 
-The wrapper prefers the browser-provided download identifier when it is available. If it is not available, the transaction can be correlated by the owner browsing context plus navigation identifier.
+Each accepted `browsingContext.downloadWillBegin` is correlated with its matching `browsingContext.downloadEnd`.
+
+The wrapper prefers the browser-provided download identifier when it is usable. If it is not available, correlation falls back to the owner browsing context plus navigation identifier.
 
 ```text
 Preferred:
@@ -329,27 +380,43 @@ Fallback:
 context + navigation
 ```
 
-A `downloadEnd` event is accepted only when it matches the identity captured from the accepted `downloadWillBegin`. Events from another browsing context do not satisfy the operation.
+Events from another browsing context do not become transactions in the active batch.
 
-This matters in current Chromium-based testing because a browser may omit the `download` field while still providing a usable `navigation` identifier. The returned `correlationMode` and Discovery Log make the correlation path visible instead of hiding that implementation detail.
+This is important for Chromium-based browsers that may omit the `download` field while still providing a usable `navigation` identifier. `correlationMode` and the Discovery Log expose the path used for each transaction.
 
-##### Terminal status and filepath
+##### Batch waiting and terminal semantics
 
-`complete` and `canceled` are treated as browser-authoritative terminal outcomes. A `canceled` result is returned normally in `result("status")`; the wrapper does not infer why the browser canceled the download.
+The wait has two bounded stages:
 
-`filePath` is browser-reported information. `ExecuteDownloadByXPath` does **not** treat that value as proof that the file currently exists on disk, has a particular size or hash, or will never be renamed by another process. Perform a separate filesystem check when business logic requires those guarantees.
+1. **Batch-start stage:** waits until the expected number of correlatable `downloadWillBegin` transactions has been accepted.
+2. **Batch-completion stage:** waits until every accepted transaction has reached `complete` or `canceled`.
 
-##### Timeout and multiple-download errors
+The same public `timeoutMs` value is used for both stages, and the completion timer starts when the expected start set has been accepted.
 
-The method distinguishes the following observation failures:
+A browser-reported `canceled` status is a normal terminal transaction outcome. The wrapper does not infer why the browser canceled the download. If one or more accepted transactions are canceled, the outer batch returns `status="failed"` together with the individual transaction results.
 
-* **DownloadStartTimeout:** no correlatable owner-context `downloadWillBegin` was accepted within `timeoutMs`.
-* **DownloadCompletionTimeout:** a start was accepted, but no matching `downloadEnd` was accepted within `timeoutMs` after that start.
-* **MultipleDownloadsStarted:** more than one download started in the owner context while the exactly-one operation was active.
+##### Structural safety checks
 
-For timeout diagnostics, the error text includes the number of asynchronous events dropped since arm and the event-queue depth at the timeout observation point. Queue depth is a mechanical diagnostic only; a value of zero does not prove that no relevant event was ever delayed or lost elsewhere.
+Conditions that make the batch structurally unreliable raise an error instead of returning an ordinary failed result.
 
-If a second owner-context download starts, the operation becomes ambiguous immediately. The wrapper does not silently return success for the first download, does not begin tracking both transactions, and does not replay the trigger.
+These include:
+
+* **DownloadBatchStartTimeout:** fewer correlatable starts than expected were accepted within `timeoutMs`.
+* **DownloadBatchCompletionTimeout:** not all accepted transactions reached `complete` or `canceled` within `timeoutMs`.
+* **DownloadBatchCountMismatch:** more correlatable downloads started than the number of supplied triggers.
+* **DownloadBatchFilenameCollision:** multiple transactions in the same batch reported the same non-empty `suggestedFilename`.
+* Relevant asynchronous event loss after the batch was armed.
+* Trigger-click or protocol failures that leave the side effect ambiguous.
+
+The trigger clicks are not replayed after these failures.
+
+A same-filename collision is treated as structural because multiple browser transactions can target the same destination path and overwrite an earlier artifact. Once such a collision is observed between trigger dispatches, remaining triggers are not dispatched.
+
+##### Browser-reported filepath
+
+`filePath` is browser-reported information. `ExecuteDownloadsByXPath` does **not** treat it as proof that the file currently exists on disk, has a particular size or hash, or will never be renamed, overwritten, or removed by another process.
+
+Perform a separate filesystem check when business logic requires those guarantees.
 
 #### SetDownloadFolder(folderPath)
 
@@ -377,13 +444,14 @@ Globally denies downloads for the current browser session.
 bidi.SetDownloadDenied
 
 Dim deniedResult As Dictionary
-Set deniedResult = bidi.ExecuteDownloadByXPath( _
-                        "//button[@id='download-report']")
+Set deniedResult = bidi.ExecuteDownloadsByXPath( _
+                         "//button[@id='download-report']")
 
-Debug.Print deniedResult("status")   ' canceled
+Debug.Print deniedResult("status")          ' failed
+Debug.Print deniedResult("canceledCount")   ' 1
 ```
 
-A resulting `canceled` status is treated as the browser's terminal report. The wrapper does not infer whether a cancellation was caused by this setting, browser policy, user action, security software, or another reason.
+The nested transaction reports browser terminal status `canceled`. The wrapper does not infer whether cancellation was caused by this setting, browser policy, user action, security software, or another reason.
 
 #### ClearDownloadBehavior
 
@@ -395,7 +463,7 @@ bidi.ClearDownloadBehavior
 
 Because `browser.setDownloadBehavior` is browser-side state, explicitly clearing it is recommended when the override is no longer needed. `BiDiCommandWrapper.Shutdown` also performs a best-effort clear before disconnecting when this wrapper has changed the download behavior.
 
-The current v4.1 API intentionally exposes only the global behavior used by the validated implementation. More narrowly scoped `userContexts` behavior is not exposed by these convenience methods.
+These convenience methods expose the validated global download behavior. More narrowly scoped `userContexts` behavior is not exposed.
 
 
 ### 4. Information Retrieval
@@ -863,7 +931,7 @@ bidi.ExecuteWebExtensionInstall _
 
 Controls whether guarded Office `DoEvents` calls are allowed while the communicator is waiting for a connection or for a matching command response.
 
-The v4.1 default is `False`, preserving non-reentrant command-correlation behavior. With the default setting, a long synchronous command can leave Excel temporarily unresponsive while VBA owns the correlation wait. The browser-side operation timeout can be configured up to 600000 ms, and the communicator's command-correlation ceiling is 605000 ms (600 seconds plus a 5-second response margin).
+The default is `False`, preserving non-reentrant command-correlation behavior. With the default setting, a long synchronous command can leave Excel temporarily unresponsive while VBA owns the correlation wait. The browser-side operation timeout can be configured up to 600000 ms, and the communicator's command-correlation ceiling is 605000 ms (600 seconds plus a 5-second response margin).
 
 Set `AllowUiPump = True` only when keeping the Office UI responsive during long command waits is more important than preserving the non-reentrant wait model. Enabling it allows worksheet events, ActiveX handlers, `OnTime`, and other VBA callbacks to run while a command is in progress; nested operations may therefore be rejected by the wrapper/communicator re-entry guards.
 
@@ -957,7 +1025,7 @@ A typical sequence—Find Element → Get Coordinates → Scroll → Click—req
 
 By wrapping this logic into a single JavaScript snippet and sending it via `script.callFunction`, the entire process is completed internally by the browser. VBA only needs to send one command and wait for a single response, significantly reducing round-trips and the risk of UI stalls.
 
-In v4.1, command-correlation waits intentionally do **not** pump Office messages by default (`AllowUiPump=False`). This avoids unexpected VBA re-entry. For unusually long synchronous commands, callers can explicitly set `bidi.AllowUiPump = True` when UI responsiveness is required and re-entry is acceptable.
+Command-correlation waits intentionally do **not** pump Office messages by default (`AllowUiPump=False`). This avoids unexpected VBA re-entry. For unusually long synchronous commands, callers can explicitly set `bidi.AllowUiPump = True` when UI responsiveness is required and re-entry is acceptable.
 
 ### 2. Minimizing Data "Translation" Costs
 
