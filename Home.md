@@ -2,7 +2,7 @@
 
 (1) To enable WebSocket communication from VBA, please import the one standard module starting with "BiDi_" and the two class modules starting with "BiDi" into the SeleniumVBA file you wish to use.
 
-<img width="582" height="449" alt="WebDriver BiDi" src="https://github.com/user-attachments/assets/efc66c94-8806-4a69-85c0-7c679a9b8ebf" />
+<img width="481" height="387" alt="WebDriver BiDi" src="https://github.com/user-attachments/assets/98dc532f-9e1a-4607-8dd3-856db6288404" />
 
 (2) Add the following description to the main routine of your standard module. That is all. Introduction has become significantly easier from ver. 7.2.
 
@@ -30,7 +30,7 @@ With driver
 
 (3) Set the VBE error trapping to "Break on Unhandled Errors."
 
-![1734250148-6534UwzXkysnJDK7MRjZoWgB.png](https://qiita-image-store.s3.ap-northeast-1.amazonaws.com/0/3972727/2742de8c-5ad1-4563-a513-72ca630c177a.png)
+<img width="752" height="504" alt="WebDriver BiDi" src="https://github.com/user-attachments/assets/3cde0140-35fa-42eb-a227-24d64588439f" />
 
 # 2 Wrapper Functions
 
