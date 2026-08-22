@@ -36,7 +36,7 @@ With driver
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v4.2** API and runtime behavior.
+This page reflects the **v4.4** API and runtime behavior.
 
 ---
 
@@ -66,7 +66,7 @@ This page reflects the **v4.2** API and runtime behavior.
 | | `GetMainContextId` | Returns the currently pinned main browsing context. If that pinned context has been destroyed, the wrapper reports the lost-main-context state rather than silently switching to another window. |
 | | `ExecuteGetTitleByContextId` | Reads `document.title` from an explicitly specified browsing context without changing the wrapper's pinned main context. |
 | | `ExecuteCloseContext` | Closes the specified browsing context. Closing the pinned main context also clears the wrapper's current main-context binding. |
-| | `ExecuteShadowClick` | Recursively searches and penetrates hidden **Shadow DOM** using an array of CSS selectors. This enables operation of modern sites with Web Components structures. |
+| | `ExecuteShadow* / ArmShadow*` | Shadow DOM counterparts for element actions, information retrieval, downloads, file selection, new-context capture, AutoClicker, and SPA DOM/visibility signals. They use CSS selectors and recursively search open ShadowRoots; see the compact v4.4 Shadow DOM section below. |
 | **SPA Synchronization** | `ArmContentSignal` | Opens a one-shot completion gate when the subtree of an **existing element is rewritten**. This prevents the SPA wait from ending before delayed rendering begins. |
 | | `ArmNetworkSignal` | Opens a one-shot completion gate when a matching API response arrives. This is useful when a specific response provides reliable evidence that an operation has completed. |
 | | `ArmVisibilitySignal` | Opens a one-shot completion gate when a new or hidden element becomes visible. This is useful for result panels, dialogs, and dynamically inserted controls. |
@@ -557,20 +557,63 @@ This method is useful for diagnostics, saving a structural snapshot, and examini
 
 ### 5. Special/Hierarchical Operation (Shadow DOM, iframe & popup/window)
 
-#### ExecuteShadowClick(selectorsArray, [searchTimeoutMs], ..., [contextId])
+#### Shadow DOM Support (v4.4)
 
-**Penetrates and clicks through Shadow DOM (encapsulated internal structures)** that cannot be reached by normal XPath searches. You pass an array of CSS selectors required to reach the target as an argument.
+v4.4 extends the normal DOM APIs with Shadow DOM counterparts. Their operation, timeout, synchronization, context, and result semantics follow the corresponding normal DOM APIs; the main difference is **element resolution**.
+
+Shadow DOM APIs use **CSS selectors instead of XPath** and recursively search open ShadowRoots.
+
+| Normal DOM API | Shadow DOM API |
+| :--- | :--- |
+| `ExecuteClickByXPath` | `ExecuteShadowClick` |
+| `ExecuteInputValueByXPath` | `ExecuteShadowInputValue` |
+| `ExecuteSelectValueByXPath` | `ExecuteShadowSelectValue` |
+| `ExecuteSetFilesByXPath` | `ExecuteShadowSetFiles` |
+| `ExecuteSetFileSelectionViaDialog` | `ExecuteShadowSetFileSelectionViaDialog` |
+| `ExecuteDownloadsByXPath` | `ExecuteShadowDownloads` |
+| `ExecuteOpenNewContextByXPath` | `ExecuteShadowOpenNewContext` |
+| `ExecuteGetTextByXPath` | `ExecuteShadowGetText` |
+| `ExecuteGetAttributeByXPath` | `ExecuteShadowGetAttribute` |
+| `ExecuteGetPropertyByXPath` | `ExecuteShadowGetProperty` |
+| `ExecuteGetOuterHtmlByXPath` | `ExecuteShadowGetOuterHtml` |
+| `ExecuteIsElementVisible` | `ExecuteShadowIsElementVisible` |
+| `ExecuteRegisterAutoClickerByXPath` | `ExecuteRegisterShadowAutoClicker` |
+| `ExecuteUnregisterAutoClickerByXPath` | `ExecuteUnregisterShadowAutoClicker` |
+| `ArmContentSignal` | `ArmShadowContentSignal` |
+| `ArmVisibilitySignal` | `ArmShadowVisibilitySignal` |
+
+`ArmNetworkSignal` has no separate Shadow variant because network-response matching is independent of DOM encapsulation.
+
+##### Selector resolution
+
+A single CSS selector can be used directly. The wrapper searches the document and recursively enters open descendant ShadowRoots until the first matching element is found.
 
 ```VBA
-' Follow the Shadow Hosts in order to specify the final button
-Dim path(2) As String
-
-path(0) = "settings-ui"      ' 1st host
-path(1) = "settings-main"    ' 2nd host
-path(2) = "#confirm-button"  ' Final target
-
-bidi.ExecuteShadowClick path
+' Deep search across Shadow DOM.
+' No Shadow-host path is required when the target can be identified directly.
+bidi.ExecuteShadowClick "#utility-sign-in button"
 ```
+
+An array can also be supplied when narrowing the search in stages is useful. Each selector is deep-searched within the current scope; when the matched element has a ShadowRoot, the next selector starts from that ShadowRoot.
+
+```VBA
+bidi.ExecuteShadowClick Array( _
+    "settings-ui", _
+    "settings-main", _
+    "#confirm-button")
+```
+
+This recursive behavior is shared by the Shadow element APIs, Shadow AutoClicker, and Shadow SPA DOM/visibility signals.
+
+##### Closed ShadowRoots and the Global Shadow DOM Unlocker
+
+`ConnectTo` installs the **Global Shadow DOM Unlocker** on a best-effort basis. For ShadowRoots created after the unlocker is installed, calls to `attachShadow({mode:'closed'})` are exposed as open roots so that the recursive Shadow APIs can reach them.
+
+A ShadowRoot that was already created as closed before the unlocker became active cannot be retroactively opened.
+
+The unlocker is browser-session-side state. During shutdown the wrapper removes or contains its preload registration and disables/restores the active hook on a best-effort basis so that a later connection does not inherit an uncontrolled old Shadow hook.
+
+> **In short:** use the normal DOM documentation for what an operation does, and use this section only for how its Shadow DOM target is resolved.
 
 #### GetIframeContextIdByUrl(partialUrl, [timeoutMs])
 
