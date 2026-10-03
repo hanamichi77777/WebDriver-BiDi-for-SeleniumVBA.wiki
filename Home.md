@@ -36,9 +36,9 @@ With driver
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v6.3** API and runtime behavior.
+This page reflects the **v6.4** API and runtime behavior.
 
-> **Locator rule (v6.3):** Every API that targets an element takes an **XPath**, including the Shadow DOM APIs. Because XPath is the only element locator, method names no longer carry a `ByXPath` suffix (for example, `ExecuteClickByXPath` became `ExecuteClick`). The CSS-selector-based Shadow APIs of earlier versions have been removed. `AddIdleIgnoreSelector` (and the equivalent `IgnoreSelectors` property) is the only remaining entry point that takes a CSS selector: it does not target an element for an action, but filters DOM mutations out of SPA-idle detection.
+> **Locator rule (v6.4):** Every API that targets an element takes an **XPath**. Method names carry no `ByXPath` suffix (for example, `ExecuteClick`). To search inside Shadow DOM, add **`searchShadow:=True`** to the same method; there is no separate Shadow method family (the `ExecuteShadow*` methods of v6.3 were removed in v6.4). `AddIdleIgnoreSelector` (and the equivalent `IgnoreSelectors` property) is the only remaining entry point that takes a CSS selector: it does not target an element for an action, but filters DOM mutations out of SPA-idle detection.
 
 ---
 
@@ -52,7 +52,7 @@ This page reflects the **v6.3** API and runtime behavior.
 | | `ExecuteInputValue` | Performs guarded text input for modern controlled inputs. The default path inserts text character by character after focus/target validation; optional native WebDriver BiDi key actions are also available. |
 | | `ExecuteSelectValue` | Operates both standard `<select>` elements and custom dropdowns exposing visible `role="option"` items. Standard selects support Value or display-text selection; custom options are resolved strictly by visible text. |
 | | `ExecuteSetFileSelectionViaDialog` | Handles file-selection flows where clicking a visible trigger opens a native file chooser and the underlying `input[type=file]` may be short-lived. It captures `input.fileDialogOpened`, applies the selected file(s) with BiDi `input.setFiles`, and then performs SPA synchronization. A completion signal is strongly recommended once site-specific completion evidence is known; without one, the operation can run in ungated discovery mode so the Discovery Log can reveal suitable completion evidence. |
-| | `ExecuteRegisterAutoClicker` | Uses WebDriver BiDi `script.addPreloadScript` to station a "silent observer" inside the browser. It clicks elements as soon as they appear without waiting for VBA communication. This is useful for high-speed SPA redirects or transient pop-ups. |
+| | `ExecuteRegisterAutoClicker` | Uses WebDriver BiDi `script.addPreloadScript` to station a "silent observer" inside the browser. It clicks elements as soon as they appear without waiting for VBA communication. This is useful for high-speed SPA redirects or transient pop-ups, including pop-ups built inside Shadow DOM (`searchShadow:=True`). |
 | **Download** | `ExecuteDownloads` | Executes one or more download triggers through a unified batch API. Each accepted `browsingContext.downloadWillBegin` is correlated with its matching `browsingContext.downloadEnd`; single and multiple downloads use the same result structure, and ambiguous trigger outcomes are not replayed. |
 | | `SetDownloadFolder` | Sets a global download destination for the current browser session through `browser.setDownloadBehavior`. The destination folder must already exist. |
 | | `SetDownloadDenied` | Denies browser downloads through `browser.setDownloadBehavior`. A denied transaction remains observable through `ExecuteDownloads` with transaction status `canceled`; the enclosing batch reports `failed` when any accepted transaction is canceled. |
@@ -68,7 +68,8 @@ This page reflects the **v6.3** API and runtime behavior.
 | | `GetMainContextId` | Returns the currently pinned main browsing context. If that pinned context has been destroyed, the wrapper reports the lost-main-context state rather than silently switching to another window. |
 | | `ExecuteGetTitleByContextId` | Reads `document.title` from an explicitly specified browsing context without changing the wrapper's pinned main context. |
 | | `ExecuteCloseContext` | Closes the specified browsing context. Closing the pinned main context also clears the wrapper's current main-context binding. |
-| | `ExecuteShadow*` | Shadow DOM counterparts for element actions and information retrieval: `ExecuteShadowClick`, `InputValue`, `GetText`, `GetAttribute`, `GetProperty`, `GetOuterHtml`, `IsElementVisible`, and `ElementAction`. They take XPath and search the document and every nested ShadowRoot in one call; see the Shadow DOM section below. |
+| | `searchShadow:=True` | **A parameter, not a method.** Available on every API that takes an element XPath. The same XPath is searched in the document and in every nested ShadowRoot in one call; see the Shadow DOM section below. |
+| | `ProbeShadowXPathSupport` | Checks on the current page whether the browser supports the XPath-based Shadow DOM search and returns the result as JSON. |
 | **SPA Synchronization** | `ArmContentSignal` | Opens a one-shot completion gate when the subtree of an **existing element is rewritten**. This prevents the SPA wait from ending before delayed rendering begins. |
 | | `ArmNetworkSignal` | Opens a one-shot completion gate when a matching API response arrives. This is useful when a specific response provides reliable evidence that an operation has completed. |
 | | `ArmVisibilitySignal` | Opens a one-shot completion gate when a new or hidden element becomes visible. This is useful for result panels, dialogs, and dynamically inserted controls. |
@@ -137,6 +138,8 @@ History traversal is state-changing. If a transport timeout, disconnection, or c
 
 ### 2. Element Operation (Modern Framework Support)
 
+> **Common trailing parameters:** Every method in this section and in sections 3 to 6 that takes an element XPath also accepts **`[searchShadow]`** (Default: False) as its last parameters, and methods that act on the page also accept **`[requireUnlocker]`** (Default: False). With `searchShadow:=True`, the XPath may also be an `Array` scope chain. They are omitted from the signatures below for brevity; see "Shadow DOM Support" in section 5.
+
 #### ExecuteClick(xpath, [searchTimeoutMs], [waitNetworkIdle], ..., [contextId])
 
 Ensures execution in the order of "Auto-scroll to view" → "Focus" → "Click". Because it automatically performs synchronous waiting until any asynchronous communication triggered by the operation ends, extremely stable continuous operation is possible.
@@ -148,13 +151,18 @@ Ensures execution in the order of "Auto-scroll to view" → "Focus" → "Click".
 ```VBA
 ' Reliable click including scroll and communication wait
 bidi.ExecuteClick "//button[@id='submit-order']"
+
+' The same click on a button inside Shadow DOM
+bidi.ExecuteClick "//button[@id='submit-order']", searchShadow:=True
 ```
 
-#### ExecuteInputValue(xpath, valueToSet, [searchTimeoutMs], [waitNetworkIdle], [minStableMs], [maxTimeoutMs], [contextId], [useKeyEvents], [useNativeKeys])
+#### ExecuteInputValue(xpath, valueToSet, [searchTimeoutMs], [waitNetworkIdle], [minStableMs], [maxTimeoutMs], [contextId], [useKeyEvents], [useNativeKeys], [selectAllFirst])
 
 Inputs text while protecting against stale or replaced input targets. The default `useKeyEvents:=True` path focuses the control and inserts the requested text character by character, allowing controlled inputs to observe progressive changes instead of relying on a single `.value` overwrite.
 
 If `useNativeKeys:=True`, the method uses WebDriver BiDi `input.performActions` for native key input. If `useKeyEvents:=False`, it uses the historical JavaScript `execCommand`/fallback input path. `useNativeKeys` takes precedence when both options are specified.
+
+`selectAllFirst:=True` (Default: False) prepends a native `Ctrl+A` chord before the requested keys, so the existing value is replaced by a real keyboard gesture. It applies only together with `useNativeKeys:=True`; the other input paths ignore it.
 
 ```VBA
 ' Default guarded character-by-character input
@@ -165,6 +173,13 @@ bidi.ExecuteInputValue _
     "//input[@id='username']", _
     "vba_user", _
     useNativeKeys:=True
+
+' Native key input that first selects the existing value (Ctrl+A)
+bidi.ExecuteInputValue _
+    "//input[@id='username']", _
+    "vba_user", _
+    useNativeKeys:=True, _
+    selectAllFirst:=True
 ```
 
 #### ExecuteSelectValue(xpath, valueOrText, [selectByText], [searchTimeoutMs], [waitNetworkIdle], [maxTimeoutMs], [contextId])
@@ -245,7 +260,7 @@ Use `ExecuteSetFiles` when the `input[type=file]` itself can be located reliably
 
 The trigger click and `input.setFiles` are state-changing operations and are not blindly replayed after an ambiguous result. If file selection succeeds but the final completion wait fails, the raised error indicates that application work may already have started, so the entire file-selection operation should not simply be retried.
 
-#### ExecuteRegisterAutoClicker(xpath, [timeoutMs])
+#### ExecuteRegisterAutoClicker(xpath, [timeoutMs], [searchShadow], [requireUnlocker])
 
 Registers a persistent JavaScript-based `MutationObserver` through WebDriver BiDi `script.addPreloadScript`. The script is installed for newly created documents and frames before ordinary VBA-side element lookup begins, allowing transient controls to be handled without waiting for an additional VBA round-trip.
 
@@ -257,9 +272,18 @@ bidi.ExecuteRegisterAutoClicker "//button[text()='Dismiss']"
 bidi.ExecuteClick "//input[@id='save-records']"
 ```
 
+With `searchShadow:=True`, the AutoClicker also finds the target inside Shadow DOM, which is common for consent banners and pop-ups built as web components. In this mode it observes every open ShadowRoot and additionally checks every 100 ms until `timeoutMs`, so ShadowRoots attached after the page has loaded are also covered. This repeated walk through every ShadowRoot is the cost of the mode, so use it only when the target is actually inside Shadow DOM.
+
+```VBA
+' Consent button inside a web component
+bidi.ExecuteRegisterAutoClicker "//button[normalize-space()='Accept']", searchShadow:=True
+```
+
+A Shadow registration is a separate registration from a normal one, even for the same XPath. Pass the same `searchShadow` value to `ExecuteUnregisterAutoClicker` and `GetAutoClickerScriptId`.
+
 ### 3. Download
 
-#### ExecuteDownloads(triggerXpaths, [searchTimeoutMs], [timeoutMs], [contextId])
+#### ExecuteDownloads(triggerXpaths, [searchTimeoutMs], [timeoutMs], [contextId], [allowCrossContext])
 
 Executes one or more browser-download triggers and observes the resulting transactions through WebDriver BiDi events.
 
@@ -311,6 +335,15 @@ Set result = bidi.ExecuteDownloads( _
                      "//*[@id='download-c']"), _
                  searchTimeoutMs:=5000, _
                  timeoutMs:=30000)
+```
+
+With `searchShadow:=True`, the outer `Array` still means a list of triggers. To narrow one trigger with a scope chain, pass a nested `Array`:
+
+```VBA
+' One trigger inside Shadow DOM, narrowed by its host
+Set result = bidi.ExecuteDownloads( _
+                 Array(Array("//my-panel", "//a[@id='download-report']")), _
+                 searchShadow:=True)
 ```
 
 ##### Batch result
@@ -477,6 +510,7 @@ All four methods accept:
 * **xpath** (String): XPath used to identify the first matching element.
 * **searchTimeoutMs** (Long): Maximum time to wait for the element (Default: 10000 ms). Specify `0` for a single immediate lookup.
 * **contextId** (String): Optional target tab or iframe context.
+* **searchShadow** (Boolean): Also search inside Shadow DOM (Default: False).
 
 If the target element is not found within the search timeout, an error is raised instead of returning an ambiguous empty value.
 
@@ -559,22 +593,35 @@ This method is useful for diagnostics, saving a structural snapshot, and examini
 
 ### 5. Special/Hierarchical Operation (Shadow DOM, iframe & popup/window)
 
-#### Shadow DOM Support (v6.3)
+#### Shadow DOM Support (v6.4)
 
-The Shadow DOM APIs follow the corresponding normal DOM APIs in operation, timeout, synchronization, context, and result semantics. The only difference is **element resolution**: the same XPath is evaluated in the document and in every nested ShadowRoot, so you do not need to know how deeply the target is encapsulated.
+Shadow DOM is not handled by separate methods. Add **`searchShadow:=True`** to the ordinary method, and the same XPath is evaluated in the document and in every nested ShadowRoot, so you do not need to know how deeply the target is encapsulated. Operation, timeout, synchronization, context, and result semantics are exactly those of the ordinary method; only **element resolution** changes.
 
-| Normal DOM API | Shadow DOM API |
+```VBA
+' Without searchShadow: document only (default, unchanged behavior)
+bidi.ExecuteClick "//*[@id='utility-sign-in']//button"
+
+' With searchShadow: document and every nested ShadowRoot
+bidi.ExecuteClick "//*[@id='utility-sign-in']//button", searchShadow:=True
+```
+
+The parameter is available on every API that takes an element XPath:
+
+| Group | APIs |
 | :--- | :--- |
-| `ExecuteClick` | `ExecuteShadowClick` |
-| `ExecuteInputValue` | `ExecuteShadowInputValue` |
-| `ExecuteGetText` | `ExecuteShadowGetText` |
-| `ExecuteGetAttribute` | `ExecuteShadowGetAttribute` |
-| `ExecuteGetProperty` | `ExecuteShadowGetProperty` |
-| `ExecuteGetOuterHtml` | `ExecuteShadowGetOuterHtml` |
-| `ExecuteIsElementVisible` | `ExecuteShadowIsElementVisible` |
-| `ExecuteElementAction` | `ExecuteShadowElementAction` |
+| Element operation | `ExecuteClick`, `ExecuteInputValue`, `ExecuteElementAction`, `ExecuteSelectValue`, `ExecuteSetFiles`, `ExecuteSetFileSelectionViaDialog`, `ExecuteWizSelectDropdown` |
+| Information retrieval | `ExecuteGetText`, `ExecuteGetAttribute`, `ExecuteGetProperty`, `ExecuteGetOuterHtml`, `ExecuteIsElementVisible` |
+| Capture transactions | `ExecuteDownloads`, `ExecuteOpenNewContext` |
+| AutoClicker | `ExecuteRegisterAutoClicker`, `ExecuteUnregisterAutoClicker`, `GetAutoClickerScriptId` |
+| SPA synchronization | `ArmContentSignal`, `ArmVisibilitySignal` |
 
-Downloads, file selection, new-context capture, AutoClicker, and the `Arm*` signals have no Shadow variants in v6.3. `ArmNetworkSignal` never needed one, because network-response matching is independent of DOM encapsulation.
+`ArmNetworkSignal` has no such parameter, because network-response matching is independent of DOM encapsulation.
+
+> **Migrating from v6.3:** replace `ExecuteShadowClick xpath` with `ExecuteClick xpath, searchShadow:=True`, and likewise for the other `ExecuteShadow*` methods. `ExecuteShadowElementAction` becomes `ExecuteElementAction ..., searchShadow:=True`.
+
+##### Why the default stays document-only
+
+The default (`searchShadow:=False`) uses the standard WebDriver BiDi `browsingContext.locateNodes`. A Shadow search walks every ShadowRoot on the page while it is waiting for the element to appear, which costs more on heavy pages, and it may match an element inside a web component that you did not intend to target. Use `searchShadow:=True` only for targets that are actually inside Shadow DOM.
 
 ##### How the target is resolved
 
@@ -583,33 +630,36 @@ One `script.callFunction` walks the document and every ShadowRoot recursively. I
 ```VBA
 ' Deep search across Shadow DOM with a single XPath.
 ' No Shadow-host path is required when the target can be identified directly.
-bidi.ExecuteShadowClick "//*[@id='utility-sign-in']//button"
+bidi.ExecuteClick "//*[@id='utility-sign-in']//button", searchShadow:=True
 
 ' Text predicates work inside each root as usual
-bidi.ExecuteShadowClick "//button[normalize-space()='Sign in']"
+bidi.ExecuteClick "//button[normalize-space()='Sign in']", searchShadow:=True
 ```
 
-An array narrows the search in stages. Each XPath is deep-searched within the current scope; when the matched element has a ShadowRoot, the next XPath starts from that ShadowRoot, otherwise from the element itself.
+An array narrows the search in stages. Each XPath is deep-searched within the current scope; when the matched element has a ShadowRoot, the next XPath starts from that ShadowRoot, otherwise from the element itself. An array is accepted only with `searchShadow:=True`.
 
 ```VBA
-bidi.ExecuteShadowClick Array( _
+bidi.ExecuteClick Array( _
     "//settings-ui", _
     "//settings-main", _
-    "//*[@id='confirm-button']")
+    "//*[@id='confirm-button']"), searchShadow:=True
 ```
+
+Capture transactions (`ExecuteDownloads`, `ExecuteOpenNewContext`, `ExecuteSetFileSelectionViaDialog`) click their trigger with a native pointer action. This also works for a trigger inside Shadow DOM (verified on Edge).
 
 ##### Rules and known limits
 
-* **One location path starting with `/`:** Expressions starting with `(` (for example `(//button)[2]`) and top-level unions (`|`) are rejected before the search starts. XPath syntax errors also fail immediately rather than being retried until the timeout. A CSS selector passed by mistake is rejected by the same check.
+* **One location path starting with `/`:** Expressions starting with `(` (for example `(//button)[2]`) and top-level unions (`|`) are rejected before the search starts. XPath syntax errors also fail immediately rather than being retried until the timeout. A CSS selector passed by mistake is rejected by the same check. These rules apply only with `searchShadow:=True`; without it, any XPath accepted by the browser can be used.
 * **Shallower roots win:** Each root is searched before the roots nested inside it, and the first match is returned. When the same XPath matches in several roots, use an array to restrict the search to the intended host.
 * **One tree per evaluation:** Each XPath is evaluated within a single tree. `ancestor::` stops at the ShadowRoot boundary, and string values (`.` and `text()`) do not include text assigned to the element through `<slot>`. When a label is slotted from the light DOM, match it on the host side instead.
 * **Element nodes only:** An XPath that selects a text node (for example `//button/text()`) is reported as not found.
+* **iframes are separate:** The search does not enter iframes. Obtain the frame's `contextId` with `GetIframeContextIdByUrl` and pass it together with `searchShadow:=True`.
 
 ##### Closed ShadowRoots and the Global Shadow DOM Unlocker
 
-`ConnectTo` installs the **Global Shadow DOM Unlocker** on a best-effort basis. For ShadowRoots created after the unlocker is installed, calls to `attachShadow({mode:'closed'})` are exposed as open roots so that the recursive Shadow APIs can reach them.
+`ConnectTo` installs the **Global Shadow DOM Unlocker** on a best-effort basis. For ShadowRoots created after the unlocker is installed, calls to `attachShadow({mode:'closed'})` are exposed as open roots so that the Shadow search can reach them.
 
-The unlocker applies only to documents created after `ConnectTo`. A ShadowRoot that was already created as closed before the unlocker became active cannot be retroactively opened; reload the page after connecting. Pass `requireUnlocker:=True` to make a Shadow API fail immediately when the unlocker is not registered.
+The unlocker applies only to documents created after `ConnectTo`. A ShadowRoot that was already created as closed before the unlocker became active cannot be retroactively opened; reload the page after connecting. Pass `requireUnlocker:=True` (together with `searchShadow:=True`) to make the call fail immediately when the unlocker is not registered.
 
 The unlocker is browser-session-side state. During shutdown the wrapper removes or contains its preload registration and disables/restores the active hook on a best-effort basis so that a later connection does not inherit an uncontrolled old Shadow hook.
 
@@ -789,15 +839,15 @@ The following three methods add explicit completion evidence to the next SPA syn
 
 | API | Completion Evidence | Trigger Type |
 | :--- | :--- | :--- |
-| `ArmContentSignal(xpath, [includeAttributes], [contextId])` | An existing element's subtree is rewritten | Edge |
+| `ArmContentSignal(xpath, [includeAttributes], [contextId], [searchShadow], [requireUnlocker])` | An existing element's subtree is rewritten | Edge |
 | `ArmNetworkSignal(pattern, [contextId])` | A matching API response arrives | Event |
-| `ArmVisibilitySignal(xpath, [contextId])` | A new or hidden element becomes visible | Level, latched |
+| `ArmVisibilitySignal(xpath, [contextId], [searchShadow], [requireUnlocker])` | A new or hidden element becomes visible | Level, latched |
 
 When a signal is detected, the DOM-quiet timer is reset. The wrapper then observes a complete `minStableMs` quiet period after the signal. This prevents the wait from ending during the settle-to-render gap without requiring a larger fixed wait threshold.
 
 Signals are one-shot. They are consumed when the next SPA-idle wait ends, regardless of whether the operation succeeds or times out. No separate signal timeout is added; the operation's existing `maxTimeoutMs` remains the single deadline.
 
-#### ArmContentSignal(xpath, [includeAttributes], [contextId])
+#### ArmContentSignal(xpath, [includeAttributes], [contextId], [searchShadow], [requireUnlocker])
 
 Monitors the subtree of an existing element and opens the completion gate when that subtree is rewritten. By default, child-list and character-data changes count; set `includeAttributes:=True` when attribute changes should also satisfy the signal. `contextId` can explicitly bind the signal to a tab or frame.
 
@@ -812,6 +862,14 @@ bidi.ExecuteClick yearTabXPath
 ```
 
 The target element must already exist when the signal is armed. A missing target or invalid XPath raises an error immediately instead of silently degrading to an ungated wait.
+
+With `searchShadow:=True`, the target can be inside Shadow DOM, and rewrites inside ShadowRoots nested within the target (for example, rows rendered by web components) also count. One case is not detected: a ShadowRoot attached later to an element that is already inside the target, when nothing else changes in the observed area afterwards. Without `searchShadow`, rewrites inside such nested ShadowRoots are not observed.
+
+```VBA
+' Evidence: a results container inside Shadow DOM is rewritten
+bidi.ArmContentSignal "//*[@id='result-list']", searchShadow:=True
+bidi.ExecuteClick searchButtonXPath
+```
 
 #### ArmNetworkSignal(pattern, [contextId])
 
@@ -828,7 +886,7 @@ bidi.ExecuteClick searchButtonXPath
 
 This method is useful when a specific API response provides clearer completion evidence than general network-idle detection.
 
-#### ArmVisibilitySignal(xpath, [contextId])
+#### ArmVisibilitySignal(xpath, [contextId], [searchShadow], [requireUnlocker])
 
 Opens the completion gate when an element matching the XPath becomes visible. `contextId` can explicitly bind the signal to the intended tab or frame.
 
@@ -842,6 +900,8 @@ bidi.ExecuteClick searchButtonXPath
 ```
 
 The target must not already be visible when the signal is armed. An already-visible target or invalid XPath raises an error immediately, preventing old page state from being treated as evidence for the next operation.
+
+With `searchShadow:=True`, the target can be inside Shadow DOM. Until the target becomes visible, every check walks all ShadowRoots on the page, so use it only when the target is actually inside Shadow DOM.
 
 #### Combining Multiple Signals
 
@@ -876,6 +936,8 @@ Signal activity is recorded in the diagnostic timeline.
 [SPA-SIGNAL-LOST]
 [SPA-SIGNAL-DISARM]
 ```
+
+`[SPA-SIGNAL-ARM]` names the target as `xpath=...`, or as `shadowXPath=[...]` for a Shadow arm.
 
 The `[SPA-WAIT-BEGIN]` and `[SPA-WAIT-END]` lines also include signal status.
 
@@ -1064,7 +1126,7 @@ driver.OpenBrowser caps
 ' (Continued...)
 ```
 
-> **Note:** Pages that were already open before `ConnectTo` are not covered by the Global Shadow DOM Unlocker. Reload such a page before using the Shadow DOM APIs on closed ShadowRoots.
+> **Note:** Pages that were already open before `ConnectTo` are not covered by the Global Shadow DOM Unlocker. Reload such a page before using `searchShadow:=True` on closed ShadowRoots.
 
 # 4 The JavaScript-First Strategy
 
@@ -1094,7 +1156,7 @@ To avoid this, we let the JavaScript side process the data and return a simplifi
 JSON.stringify({status: 'ok', value: isVisible})
 ```
 
-Consequently, the VBA side only needs to handle a simple string—often using basic regular expressions—making the overall processing remarkably lightweight.
+Every script result passes through one stringification point (the Safety Shell), so the VBA side always receives a payload of the same predictable shape and only needs to unwrap it. This keeps the overall processing remarkably lightweight.
 
 ### 3. Implementing Advanced Logic Beyond BiDi Standards
 
@@ -1107,3 +1169,4 @@ We utilize BiDi primarily as a "high-speed tunnel" to inject JavaScript, allowin
 ### Summary
 
 By offloading suitable logic to JavaScript, SeleniumVBA reduces communication bottlenecks and complex VBA-side parsing while retaining explicit control over synchronization, timeouts, and Office UI pumping. This provides a robust browser-control model for the VBA environment without relying on fixed delays.
+
