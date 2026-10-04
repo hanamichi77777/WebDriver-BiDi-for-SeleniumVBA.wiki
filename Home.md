@@ -36,9 +36,11 @@ With driver
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v6.4** API and runtime behavior.
+This page reflects the **v6.5** API and runtime behavior.
 
 > **Locator rule (v6.4):** Every API that targets an element takes an **XPath**. Method names carry no `ByXPath` suffix (for example, `ExecuteClick`). To search inside Shadow DOM, add **`searchShadow:=True`** to the same method; there is no separate Shadow method family (the `ExecuteShadow*` methods of v6.3 were removed in v6.4). `AddIdleIgnoreSelector` (and the equivalent `IgnoreSelectors` property) is the only remaining entry point that takes a CSS selector: it does not target an element for an action, but filters DOM mutations out of SPA-idle detection.
+
+> **Multiple matches (v6.5):** When an XPath matches several elements, `ExecuteClick`, `ExecuteInputValue`, `ExecuteSelectValue`, and the triggers of `ExecuteDownloads`, `ExecuteOpenNewContext`, and `ExecuteSetFileSelectionViaDialog` use the **first visible** match. With no visible match, the first match is used. Readers (`ExecuteGet*`, `ExecuteIsElementVisible`) and `ExecuteSetFiles` always use the first match in document order. Set `bidi.PreferVisibleMatch = False` to restore the v6.4 behavior.
 
 ---
 
@@ -78,6 +80,8 @@ This page reflects the **v6.4** API and runtime behavior.
 | | `ExecuteEnableResourceBlocking` | Blocks the loading of images, ads, etc. Minimizes network load and dramatically improves execution speed. |
 | | `ExecuteWebExtensionInstall` | **Installs a browser extension dynamically** through WebDriver BiDi `webExtension.install`, with protocol-response validation. |
 | | `AllowUiPump` | Controls guarded Office `DoEvents` during connection and command-correlation waits. Default: `False`. Set to `True` only when UI responsiveness is required during long synchronous waits and VBA re-entry is acceptable. |
+| | `PreferVisibleMatch` | When an XPath matches several elements, actions use the first visible match (Default: `True`). Set `False` to use the first match in document order, as in v6.4. |
+| | `UseTrustedClick` | Makes `ExecuteClick` send a native pointer click (`isTrusted=true`) instead of the default JavaScript `element.click()` (Default: `False`). A target that is not topmost still receives the JavaScript click. |
 | **AI Collaboration** | `StartDiscoveryLog` | Records browser communication, errors, DOM changes, and SPA signal activity in detail. Outputs "AI-Ready" logs that LLMs such as Gemini or ChatGPT can use to diagnose causes and propose suitable wait conditions. |
 | | `StopAndSaveDiscoveryLog` | Drains queued events, stops Discovery Log recording, and saves the result as a UTF-8 file without a BOM. The specified output file is overwritten if it already exists. |
 
@@ -138,7 +142,7 @@ History traversal is state-changing. If a transport timeout, disconnection, or c
 
 ### 2. Element Operation (Modern Framework Support)
 
-> **Common trailing parameters:** Every method in this section and in sections 3 to 6 that takes an element XPath also accepts **`[searchShadow]`** (Default: False) as its last parameters, and methods that act on the page also accept **`[requireUnlocker]`** (Default: False). With `searchShadow:=True`, the XPath may also be an `Array` scope chain. They are omitted from the signatures below for brevity; see "Shadow DOM Support" in section 5.
+> **Common trailing parameters:** Every method in this section and in sections 3 to 6 that takes an element XPath also accepts **`[searchShadow]`** and **`[requireUnlocker]`** (both Default: False) as its last parameters. With `searchShadow:=True`, the XPath may also be an `Array` scope chain. They are omitted from the signatures in sections 2, 3, 5, and 6 for brevity; see "Shadow DOM Support" in section 5.
 
 #### ExecuteClick(xpath, [searchTimeoutMs], [waitNetworkIdle], ..., [contextId])
 
@@ -154,6 +158,20 @@ bidi.ExecuteClick "//button[@id='submit-order']"
 
 ' The same click on a button inside Shadow DOM
 bidi.ExecuteClick "//button[@id='submit-order']", searchShadow:=True
+```
+
+**How the click is delivered.** By default the click is a JavaScript `element.click()` on the resolved element, the most stable path on modern SPAs. It does not check whether the element is visible. When a site requires a real user gesture, set `bidi.UseTrustedClick = True`: the wrapper checks that the element is topmost at its center and sends a native pointer click (`pointerdown`, `mousedown`, `click`, all `isTrusted=true`). If another element covers the target, it falls back to the JavaScript click and records the reason in the Discovery Log.
+
+```VBA
+bidi.UseTrustedClick = True
+bidi.ExecuteClick "//button[@aria-label='Search']"
+```
+
+**When the XPath matches several elements (v6.5).** Modern sites often keep hidden copies of dialogs and menus, so a simple XPath can match an invisible element first. Actions use the first visible match, so the XPath does not need positional indexes or `aria-hidden` filters.
+
+```VBA
+' Matches a hidden 0x0 "Done" button and the visible one; the visible one is clicked
+bidi.ExecuteClick "//button[contains(., 'Done')]"
 ```
 
 #### ExecuteInputValue(xpath, valueToSet, [searchTimeoutMs], [waitNetworkIdle], [minStableMs], [maxTimeoutMs], [contextId], [useKeyEvents], [useNativeKeys], [selectAllFirst])
@@ -207,7 +225,7 @@ Handles file-selection flows where the HTML `input[type=file]` is created only a
 
 Internally, the operation proceeds as follows:
 
-1. Resolves `triggerXPath` and clicks the trigger using a trusted WebDriver BiDi pointer action.
+1. Resolves `triggerXPath` and clicks the trigger using a trusted WebDriver BiDi pointer action. If the trigger is not topmost at its center (for example, covered by a banner), the method raises `TrustedClickRequired` instead of clicking.
 2. Suppresses the Chromium native file chooser with the narrowly scoped CDP command `Page.setInterceptFileChooserDialog(enabled=true, cancel=false)`.
 3. Observes the WebDriver BiDi `input.fileDialogOpened` event.
 4. Obtains `event.element.sharedId` from the event and applies the file path(s) using BiDi `input.setFiles`.
@@ -289,7 +307,7 @@ Executes one or more browser-download triggers and observes the resulting transa
 
 The method accepts a single XPath String, a Variant array, or a `Collection` of non-empty XPath strings. Single and multiple downloads use the same execution path and return the same batch-shaped `Dictionary`.
 
-Before any trigger is clicked, every XPath is resolved. The wrapper then arms one owner-context download batch and dispatches the resolved triggers sequentially through trusted clicks. It does not wait for each transfer to finish before dispatching the next trigger, so previously started downloads may remain active while later triggers are clicked.
+Before any trigger is clicked, every XPath is resolved. The wrapper then arms one owner-context download batch and dispatches the resolved triggers sequentially through trusted clicks. A trigger covered by another element falls back to a JavaScript click, recorded as `[TRUSTED-HITTEST]` in the Discovery Log. It does not wait for each transfer to finish before dispatching the next trigger, so previously started downloads may remain active while later triggers are clicked.
 
 ```text
 Resolve all trigger XPaths
@@ -503,7 +521,7 @@ These convenience methods expose the validated global download behavior. More na
 
 ### 4. Information Retrieval
 
-The following read-only methods locate the first element matching the XPath and return information from that element. They do not trigger post-action SPA synchronization because they do not change browser state.
+The following read-only methods locate the first element matching the XPath and return information from that element. They do not trigger post-action SPA synchronization because they do not change browser state. They always use the first match in document order; `PreferVisibleMatch` does not apply to them.
 
 All four methods accept:
 
@@ -511,10 +529,11 @@ All four methods accept:
 * **searchTimeoutMs** (Long): Maximum time to wait for the element (Default: 10000 ms). Specify `0` for a single immediate lookup.
 * **contextId** (String): Optional target tab or iframe context.
 * **searchShadow** (Boolean): Also search inside Shadow DOM (Default: False).
+* **requireUnlocker** (Boolean): With `searchShadow:=True`, fail immediately when the Global Shadow DOM Unlocker is not registered (Default: False).
 
 If the target element is not found within the search timeout, an error is raised instead of returning an ambiguous empty value.
 
-#### ExecuteGetText(xpath, [searchTimeoutMs], [contextId])
+#### ExecuteGetText(xpath, [searchTimeoutMs], [contextId], [searchShadow], [requireUnlocker])
 
 Returns normalized `textContent` from the element. Consecutive spaces, line breaks, tabs, and non-breaking spaces are collapsed into a single space, and leading/trailing whitespace is removed.
 
@@ -529,7 +548,7 @@ providerName = bidi.ExecuteGetText( _
 Debug.Print providerName
 ```
 
-#### ExecuteGetAttribute(xpath, attributeName, [searchTimeoutMs], [contextId])
+#### ExecuteGetAttribute(xpath, attributeName, [searchTimeoutMs], [contextId], [searchShadow], [requireUnlocker])
 
 Returns the result of the DOM method `getAttribute(attributeName)`.
 
@@ -555,7 +574,7 @@ End If
 
 Because this method reads the HTML attribute, values such as `href` may remain relative. Use `ExecuteGetProperty` when the resolved DOM property is required.
 
-#### ExecuteGetProperty(xpath, propertyName, [searchTimeoutMs], [contextId])
+#### ExecuteGetProperty(xpath, propertyName, [searchTimeoutMs], [contextId], [searchShadow], [requireUnlocker])
 
 Returns a scalar DOM property from the element. Supported result types are `String`, `Boolean`, numeric values, and `Null`.
 
@@ -576,7 +595,7 @@ isChecked = bidi.ExecuteGetProperty( _
 
 An undefined property, or a property whose value is an object or function, raises an error rather than returning an unsupported representation.
 
-#### ExecuteGetOuterHtml(xpath, [searchTimeoutMs], [contextId])
+#### ExecuteGetOuterHtml(xpath, [searchTimeoutMs], [contextId], [searchShadow], [requireUnlocker])
 
 Returns the complete `outerHTML` of the element, including the element's own start tag, attributes, descendants, and end tag.
 
@@ -645,12 +664,12 @@ bidi.ExecuteClick Array( _
     "//*[@id='confirm-button']"), searchShadow:=True
 ```
 
-Capture transactions (`ExecuteDownloads`, `ExecuteOpenNewContext`, `ExecuteSetFileSelectionViaDialog`) click their trigger with a native pointer action. This also works for a trigger inside Shadow DOM (verified on Edge).
+Capture transactions (`ExecuteDownloads`, `ExecuteOpenNewContext`, `ExecuteSetFileSelectionViaDialog`) click their trigger with a native pointer action when it is topmost at its center; this also works inside Shadow DOM (verified on Edge). When the trigger is covered, `ExecuteOpenNewContext` and `ExecuteSetFileSelectionViaDialog` raise `TrustedClickRequired`, and `ExecuteDownloads` falls back to a JavaScript click.
 
 ##### Rules and known limits
 
 * **One location path starting with `/`:** Expressions starting with `(` (for example `(//button)[2]`) and top-level unions (`|`) are rejected before the search starts. XPath syntax errors also fail immediately rather than being retried until the timeout. A CSS selector passed by mistake is rejected by the same check. These rules apply only with `searchShadow:=True`; without it, any XPath accepted by the browser can be used.
-* **Shallower roots win:** Each root is searched before the roots nested inside it, and the first match is returned. When the same XPath matches in several roots, use an array to restrict the search to the intended host.
+* **Search order:** Each root is searched before the roots nested inside it. Readers use the first match in this order; actions use the first visible match in this order (v6.5), checked only at the last step of an array. When the same XPath matches in several roots, use an array to restrict the search to the intended host.
 * **One tree per evaluation:** Each XPath is evaluated within a single tree. `ancestor::` stops at the ShadowRoot boundary, and string values (`.` and `text()`) do not include text assigned to the element through `<slot>`. When a label is slotted from the light DOM, match it on the host side instead.
 * **Element nodes only:** An XPath that selects a text node (for example `//button/text()`) is reported as not found.
 * **iframes are separate:** The search does not enter iframes. Obtain the frame's `contextId` with `GetIframeContextIdByUrl` and pass it together with `searchShadow:=True`.
@@ -1072,6 +1091,7 @@ The Discovery Log records network responses, DOM changes, suppressed background 
 * Which background communications should be ignored
 * Which resources may be safely blocked
 * Whether the current wait thresholds are appropriate
+* Which element an action chose when its XPath matched several (`[LOCATE-PREFER-VISIBLE]`), and why a trusted click fell back (`[TRUSTED-HITTEST]`)
 
 ```VBA
 ' Start log recording (excluding noisy image/CSS logs)
@@ -1169,4 +1189,5 @@ We utilize BiDi primarily as a "high-speed tunnel" to inject JavaScript, allowin
 ### Summary
 
 By offloading suitable logic to JavaScript, SeleniumVBA reduces communication bottlenecks and complex VBA-side parsing while retaining explicit control over synchronization, timeouts, and Office UI pumping. This provides a robust browser-control model for the VBA environment without relying on fixed delays.
+
 
