@@ -36,7 +36,7 @@ With driver
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v6.5** API and runtime behavior.
+This page reflects the **v6.6** API and runtime behavior.
 
 > **Locator rule (v6.4):** Every API that targets an element takes an **XPath**. Method names carry no `ByXPath` suffix (for example, `ExecuteClick`). To search inside Shadow DOM, add **`searchShadow:=True`** to the same method; there is no separate Shadow method family (the `ExecuteShadow*` methods of v6.3 were removed in v6.4). `AddIdleIgnoreSelector` (and the equivalent `IgnoreSelectors` property) is the only remaining entry point that takes a CSS selector: it does not target an element for an action, but filters DOM mutations out of SPA-idle detection.
 
@@ -81,7 +81,7 @@ This page reflects the **v6.5** API and runtime behavior.
 | | `ExecuteWebExtensionInstall` | **Installs a browser extension dynamically** through WebDriver BiDi `webExtension.install`, with protocol-response validation. |
 | | `AllowUiPump` | Controls guarded Office `DoEvents` during connection and command-correlation waits. Default: `False`. Set to `True` only when UI responsiveness is required during long synchronous waits and VBA re-entry is acceptable. |
 | | `PreferVisibleMatch` | When an XPath matches several elements, actions use the first visible match (Default: `True`). Set `False` to use the first match in document order, as in v6.4. |
-| | `UseTrustedClick` | Makes `ExecuteClick` send a native pointer click (`isTrusted=true`) instead of the default JavaScript `element.click()` (Default: `False`). A target that is not topmost still receives the JavaScript click. |
+| | `UseTrustedClick` | Clicks with a native pointer click (`isTrusted=true`) after checking that the target is topmost at its center, and falls back to JavaScript `element.click()` when it is covered (Default: `True` since v6.6). Set `False` for JavaScript clicks only. |
 | **AI Collaboration** | `StartDiscoveryLog` | Records browser communication, errors, DOM changes, and SPA signal activity in detail. Outputs "AI-Ready" logs that LLMs such as Gemini or ChatGPT can use to diagnose causes and propose suitable wait conditions. |
 | | `StopAndSaveDiscoveryLog` | Drains queued events, stops Discovery Log recording, and saves the result as a UTF-8 file without a BOM. The specified output file is overwritten if it already exists. |
 
@@ -160,10 +160,11 @@ bidi.ExecuteClick "//button[@id='submit-order']"
 bidi.ExecuteClick "//button[@id='submit-order']", searchShadow:=True
 ```
 
-**How the click is delivered.** By default the click is a JavaScript `element.click()` on the resolved element, the most stable path on modern SPAs. It does not check whether the element is visible. When a site requires a real user gesture, set `bidi.UseTrustedClick = True`: the wrapper checks that the element is topmost at its center and sends a native pointer click (`pointerdown`, `mousedown`, `click`, all `isTrusted=true`). If another element covers the target, it falls back to the JavaScript click and records the reason in the Discovery Log.
+**How the click is delivered (v6.6).** By default the wrapper checks that the element is topmost at its center and sends a native pointer click (`pointerdown`, `mousedown`, `click`, all `isTrusted=true`), as a person would. If another element covers the target, such as a suggestion list or a banner, it clicks the element itself with JavaScript `element.click()` and records the reason in the Discovery Log as `[TRUSTED-HITTEST]`. The same applies to the dropdown clicks of `ExecuteSelectValue`. `ExecuteRegisterAutoClicker` always clicks with JavaScript.
 
 ```VBA
-bidi.UseTrustedClick = True
+' JavaScript clicks only (the default before v6.6)
+bidi.UseTrustedClick = False
 bidi.ExecuteClick "//button[@aria-label='Search']"
 ```
 
