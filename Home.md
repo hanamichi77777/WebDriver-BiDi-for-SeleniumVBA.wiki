@@ -142,7 +142,7 @@ History traversal is state-changing. If a transport timeout, disconnection, or c
 
 ### 2. Element Operation (Modern Framework Support)
 
-> **Common trailing parameters:** Every method in this section and in sections 3 to 6 that takes an element XPath also accepts **`[searchShadow]`** and **`[requireUnlocker]`** (both Default: False) as its last parameters. With `searchShadow:=True`, the XPath may also be an `Array` scope chain. They are omitted from the signatures in sections 2, 3, 5, and 6 for brevity; see "Shadow DOM Support" in section 5.
+> **Common trailing parameters:** Every method in this section and in sections 3 to 6 that takes an element XPath also accepts **`[searchShadow]`** (Default: False) as a trailing parameter, and all of them except `ExecuteUnregisterAutoClicker` and `GetAutoClickerScriptId` also accept **`[requireUnlocker]`** (Default: False). With `searchShadow:=True`, the XPath may also be an `Array` scope chain. They are omitted from the signatures in sections 2, 3, 5, and 6 for brevity; see "Shadow DOM Support" in section 5.
 
 #### ExecuteClick(xpath, [searchTimeoutMs], [waitNetworkIdle], ..., [contextId])
 
@@ -1189,5 +1189,4 @@ We utilize BiDi primarily as a "high-speed tunnel" to inject JavaScript, allowin
 ### Summary
 
 By offloading suitable logic to JavaScript, SeleniumVBA reduces communication bottlenecks and complex VBA-side parsing while retaining explicit control over synchronization, timeouts, and Office UI pumping. This provides a robust browser-control model for the VBA environment without relying on fixed delays.
-
 
