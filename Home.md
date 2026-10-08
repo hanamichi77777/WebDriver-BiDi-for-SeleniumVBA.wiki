@@ -36,11 +36,17 @@ With driver
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v6.6** API and runtime behavior.
+This page reflects the **v6.8** API and runtime behavior.
 
 > **Locator rule (v6.4):** Every API that targets an element takes an **XPath**. Method names carry no `ByXPath` suffix (for example, `ExecuteClick`). To search inside Shadow DOM, add **`searchShadow:=True`** to the same method; there is no separate Shadow method family (the `ExecuteShadow*` methods of v6.3 were removed in v6.4). `AddIdleIgnoreSelector` (and the equivalent `IgnoreSelectors` property) is the only remaining entry point that takes a CSS selector: it does not target an element for an action, but filters DOM mutations out of SPA-idle detection.
 
 > **Multiple matches (v6.5):** When an XPath matches several elements, `ExecuteClick`, `ExecuteInputValue`, `ExecuteSelectValue`, and the triggers of `ExecuteDownloads`, `ExecuteOpenNewContext`, and `ExecuteSetFileSelectionViaDialog` use the **first visible** match. With no visible match, the first match is used. Readers (`ExecuteGet*`, `ExecuteIsElementVisible`) and `ExecuteSetFiles` always use the first match in document order. Set `bidi.PreferVisibleMatch = False` to restore the v6.4 behavior.
+
+> **Wait deadline (v6.7):** `maxTimeoutMs` is now the real upper limit of a wait. Every command the wait sends to the browser, including retries and recovery after a page navigation, is kept within the remaining time, so a wait ends just after its deadline (within tens of milliseconds in testing). A timeout is handled as before; it now simply happens on time. A lost session is reported as `vbObjectError + 1030`, not as a timeout. `WaitForUrlStability` is outside this rule and keeps its own timing.
+
+> **No element objects:** The wrapper does not keep element references. Each call resolves the element from its XPath at that moment, so no stale object is left behind after the page re-renders or navigates. Write XPaths on stable attributes (`id`, `data-*`, `aria-label`) rather than positions. SeleniumVBA's own `WebElement` remains available from the `WebDriver` object.
+
+> **Faster Discovery Log recording (v6.8):** The Recorder parses browser events with a faster parser that produces the same results as `WebJsonConverter`. Parsing took about a third of the previous time in testing, so the Recorder falls behind the browser less often on busy sites. No code changes are needed.
 
 ---
 
@@ -1110,6 +1116,8 @@ Stops Discovery Log recording and saves the captured timeline to the specified f
 * **filePath** (String): Optional output path (Default: `.\discovery_log.txt`). Relative paths are resolved against the document/project location. If the file already exists, it is overwritten.
 
 The log is saved as UTF-8 without a byte-order mark (BOM) and includes the analysis request, configuration details, signal diagnostics, suppressed-noise summary, and the recorded timeline.
+
+Near the end of the log, the `[RECORDER-QUEUE-STATS]` line shows whether the Recorder kept up with the browser. If `asyncLossSinceStart` is not 0, some events were lost; since v6.8 the part lost because a single message exceeded the 5 MiB receive limit is shown in parentheses, for example `asyncLossSinceStart=2 (transportOversize=2)`. Such messages are usually image requests whose URL is a huge `data:` URI, and this loss is expected.
 
 ```VBA
 ' Stop recording and save the AI-ready log
