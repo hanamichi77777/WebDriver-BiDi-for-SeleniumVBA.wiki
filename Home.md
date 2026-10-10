@@ -36,7 +36,7 @@ With driver
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v6.8** API and runtime behavior.
+This page reflects the **v6.9** API and runtime behavior.
 
 > **Locator rule (v6.4):** Every API that targets an element takes an **XPath**. Method names carry no `ByXPath` suffix (for example, `ExecuteClick`). To search inside Shadow DOM, add **`searchShadow:=True`** to the same method; there is no separate Shadow method family (the `ExecuteShadow*` methods of v6.3 were removed in v6.4). `AddIdleIgnoreSelector` (and the equivalent `IgnoreSelectors` property) is the only remaining entry point that takes a CSS selector: it does not target an element for an action, but filters DOM mutations out of SPA-idle detection.
 
@@ -47,6 +47,8 @@ This page reflects the **v6.8** API and runtime behavior.
 > **No element objects:** The wrapper does not keep element references. Each call resolves the element from its XPath at that moment, so no stale object is left behind after the page re-renders or navigates. Write XPaths on stable attributes (`id`, `data-*`, `aria-label`) rather than positions. SeleniumVBA's own `WebElement` remains available from the `WebDriver` object.
 
 > **Faster Discovery Log recording (v6.8):** The Recorder parses browser events with a faster parser that produces the same results as `WebJsonConverter`. Parsing took about a third of the previous time in testing, so the Recorder falls behind the browser less often on busy sites. No code changes are needed.
+
+> **Click default restored (v6.9):** `UseTrustedClick` defaults to `False` again, so `ExecuteClick` uses JavaScript `element.click()` as in v6.5 and earlier. With the v6.6–v6.8 default (`True`), Google Flights search failed in 3 out of 3 runs ("Oops, something went wrong"). Code that relied on native pointer clicks must now set `bidi.UseTrustedClick = True`. Downloads, new tabs/windows, and file dialogs always use native pointer clicks and are not affected.
 
 ---
 
@@ -87,7 +89,7 @@ This page reflects the **v6.8** API and runtime behavior.
 | | `ExecuteWebExtensionInstall` | **Installs a browser extension dynamically** through WebDriver BiDi `webExtension.install`, with protocol-response validation. |
 | | `AllowUiPump` | Controls guarded Office `DoEvents` during connection and command-correlation waits. Default: `False`. Set to `True` only when UI responsiveness is required during long synchronous waits and VBA re-entry is acceptable. |
 | | `PreferVisibleMatch` | When an XPath matches several elements, actions use the first visible match (Default: `True`). Set `False` to use the first match in document order, as in v6.4. |
-| | `UseTrustedClick` | Clicks with a native pointer click (`isTrusted=true`) after checking that the target is topmost at its center, and falls back to JavaScript `element.click()` when it is covered (Default: `True` since v6.6). Set `False` for JavaScript clicks only. |
+| | `UseTrustedClick` | `False` (default since v6.9): clicks with JavaScript `element.click()`. `True`: clicks with a native pointer click (`isTrusted=true`) after checking that the target is topmost at its center, and falls back to `element.click()` when it is covered. Enable only for sites that reject JavaScript clicks. |
 | **AI Collaboration** | `StartDiscoveryLog` | Records browser communication, errors, DOM changes, and SPA signal activity in detail. Outputs "AI-Ready" logs that LLMs such as Gemini or ChatGPT can use to diagnose causes and propose suitable wait conditions. |
 | | `StopAndSaveDiscoveryLog` | Drains queued events, stops Discovery Log recording, and saves the result as a UTF-8 file without a BOM. The specified output file is overwritten if it already exists. |
 
@@ -166,11 +168,13 @@ bidi.ExecuteClick "//button[@id='submit-order']"
 bidi.ExecuteClick "//button[@id='submit-order']", searchShadow:=True
 ```
 
-**How the click is delivered (v6.6).** By default the wrapper checks that the element is topmost at its center and sends a native pointer click (`pointerdown`, `mousedown`, `click`, all `isTrusted=true`), as a person would. If another element covers the target, such as a suggestion list or a banner, it clicks the element itself with JavaScript `element.click()` and records the reason in the Discovery Log as `[TRUSTED-HITTEST]`. The same applies to the dropdown clicks of `ExecuteSelectValue`. `ExecuteRegisterAutoClicker` always clicks with JavaScript.
+**How the click is delivered (v6.9).** By default the wrapper clicks the element itself with JavaScript `element.click()`. With `bidi.UseTrustedClick = True`, it checks that the element is topmost at its center and sends a native pointer click (`pointerdown`, `mousedown`, `click`, all `isTrusted=true`), as a person would. If another element covers the target, such as a suggestion list or a banner, it clicks the element itself with `element.click()` instead and records the reason in the Discovery Log as `[TRUSTED-HITTEST]`. The setting applies to `ExecuteClick` and the dropdown clicks of `ExecuteSelectValue`. `ExecuteRegisterAutoClicker` always clicks with JavaScript.
+
+Use native pointer clicks only for sites that ignore JavaScript clicks, for example a control that reacts to `pointerdown`/`mousedown` or rejects untrusted events. They can also break a site: on Google Flights they made the search results fail. Whether a site breaks cannot be detected in advance; run the scenario with `True` and `False` and compare the results and the Discovery Log.
 
 ```VBA
-' JavaScript clicks only (the default before v6.6)
-bidi.UseTrustedClick = False
+' Native pointer clicks (the default in v6.6–v6.8)
+bidi.UseTrustedClick = True
 bidi.ExecuteClick "//button[@aria-label='Search']"
 ```
 
@@ -1198,4 +1202,3 @@ We utilize BiDi primarily as a "high-speed tunnel" to inject JavaScript, allowin
 ### Summary
 
 By offloading suitable logic to JavaScript, SeleniumVBA reduces communication bottlenecks and complex VBA-side parsing while retaining explicit control over synchronization, timeouts, and Office UI pumping. This provides a robust browser-control model for the VBA environment without relying on fixed delays.
-
