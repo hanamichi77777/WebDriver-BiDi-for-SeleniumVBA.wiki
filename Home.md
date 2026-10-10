@@ -36,7 +36,7 @@ With driver
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v6.9** API and runtime behavior.
+This page reflects the **v7.0** API and runtime behavior.
 
 > **Locator rule (v6.4):** Every API that targets an element takes an **XPath**. Method names carry no `ByXPath` suffix (for example, `ExecuteClick`). To search inside Shadow DOM, add **`searchShadow:=True`** to the same method; there is no separate Shadow method family (the `ExecuteShadow*` methods of v6.3 were removed in v6.4). `AddIdleIgnoreSelector` (and the equivalent `IgnoreSelectors` property) is the only remaining entry point that takes a CSS selector: it does not target an element for an action, but filters DOM mutations out of SPA-idle detection.
 
