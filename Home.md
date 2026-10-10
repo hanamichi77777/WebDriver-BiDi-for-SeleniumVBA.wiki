@@ -124,6 +124,8 @@ Else
 End If
 ```
 
+> The post-navigation synchronization is the same SPA-idle wait used after actions, so it consumes a signal armed with `ArmNetworkSignal` before the call (see [Arming before navigation](#arming-before-navigation)). A post-navigation wait that ends in TIMEOUT does not raise an error; the method still returns the HTTP status. Check the Discovery Log (`[SPA-WAIT-END]`) when the wait result matters.
+
 > This method returns the real correlated main-document HTTP status. It does not synthesize `"200"` / `"500"` results: protocol or navigation failures are raised as errors, while an actual HTTP error response such as `404` is returned as its real status.
 
 #### ExecuteTraverseHistory(delta, [waitNetworkIdle], [minStableMs], [maxTimeoutMs], [contextId])
@@ -870,7 +872,7 @@ The following three methods add explicit completion evidence to the next SPA syn
 | API | Completion Evidence | Trigger Type |
 | :--- | :--- | :--- |
 | `ArmContentSignal(xpath, [includeAttributes], [contextId], [searchShadow], [requireUnlocker])` | An existing element's subtree is rewritten | Edge |
-| `ArmNetworkSignal(pattern, [contextId])` | A matching API response arrives | Event |
+| `ArmNetworkSignal(pattern, [contextId], [allowContextless])` | A matching API response arrives | Event |
 | `ArmVisibilitySignal(xpath, [contextId], [searchShadow], [requireUnlocker])` | A new or hidden element becomes visible | Level, latched |
 
 When a signal is detected, the DOM-quiet timer is reset. The wrapper then observes a complete `minStableMs` quiet period after the signal. This prevents the wait from ending during the settle-to-render gap without requiring a larger fixed wait threshold.
@@ -901,7 +903,7 @@ bidi.ArmContentSignal "//*[@id='result-list']", searchShadow:=True
 bidi.ExecuteClick searchButtonXPath
 ```
 
-#### ArmNetworkSignal(pattern, [contextId])
+#### ArmNetworkSignal(pattern, [contextId], [allowContextless])
 
 Opens the completion gate when a matching API response is received through the WebDriver BiDi `network.responseCompleted` event. `contextId` can explicitly bind the signal to the intended tab or frame.
 
@@ -915,6 +917,32 @@ bidi.ExecuteClick searchButtonXPath
 ```
 
 This method is useful when a specific API response provides clearer completion evidence than general network-idle detection.
+
+* **pattern** (String): URL pattern of the response to wait for. An empty pattern raises an error.
+* **contextId** (String): Optional tab or frame context that owns the signal. Only responses whose browsing context matches it exactly can satisfy the signal; responses from other tabs or frames are rejected (`[SPA-SIGNAL-CTX-MISS]`).
+* **allowContextless** (Boolean): Also accept matching responses that carry no browsing context, typically requests issued by a Web Worker (Default: False). Such a hit cannot be attributed to the owner tab, so the log marks it `ctx=(empty) | contextlessOptIn=true | attribution=unverified`. Enable it only when the Discovery Log shows the completion response with `ctx=(empty)`.
+
+```VBA
+' Evidence: the results API, fetched by a Web Worker, has arrived
+bidi.ArmNetworkSignal "/api/search", allowContextless:=True
+bidi.ExecuteClick searchButtonXPath
+```
+
+##### Arming before navigation
+
+`ArmNetworkSignal` can be armed before `ExecuteNavigateAndGetStatus`. The post-navigation wait consumes it like an action wait, so the navigation does not settle until the matching response has arrived. This is useful when the content API of a page arrives late, after the URL has become stable.
+
+```VBA
+' Evidence: the initial product list has been loaded
+bidi.ArmNetworkSignal "api.practicesoftwaretesting.com/products"
+bidi.ExecuteNavigateAndGetStatus "https://practicesoftwaretesting.com/"
+```
+
+The network signal is held on the VBA side and bound to the browsing-context ID, which survives navigation. `ArmContentSignal` and `ArmVisibilitySignal` cannot be used this way: their observers live in the page and are destroyed by navigation (`[SPA-SIGNAL-LOST]`).
+
+Verified on the Practice Software Testing demo site with a negative control: a pattern that never occurs made the post-navigation wait end `TIMEOUT` with `signal=net:miss` at `maxTimeoutMs`, although the page had been quiet for several seconds. When the matching response arrives before `[SPA-WAIT-BEGIN]`, the gate is already open at the start and the wait behaves like an ungated wait; use the Discovery Log to decide whether a pre-navigation arm adds anything for the target page.
+
+Because the post-navigation wait does not raise on TIMEOUT, a mistyped pattern costs the full `maxTimeoutMs` and the procedure then continues. Confirm `[SPA-SIGNAL-HIT]` in the Discovery Log when introducing a pre-navigation arm.
 
 #### ArmVisibilitySignal(xpath, [contextId], [searchShadow], [requireUnlocker])
 
@@ -1112,6 +1140,8 @@ bidi.StartDiscoveryLog excludeImagesAndCss:=True
 ```
 
 Recording continues until `StopAndSaveDiscoveryLog` is called.
+
+Call `StartDiscoveryLog` before `ExecuteNavigateAndGetStatus` to include the initial page load. The log then shows whether the page keeps loading data or rendering after the load event, which helps decide whether the first action after navigation needs an explicit signal.
 
 #### StopAndSaveDiscoveryLog([filePath])
 
