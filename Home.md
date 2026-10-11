@@ -36,7 +36,7 @@ With driver
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v7.0** API and runtime behavior.
+This page reflects the **v7.1** API and runtime behavior.
 
 > **Locator rule (v6.4):** Every API that targets an element takes an **XPath**. Method names carry no `ByXPath` suffix (for example, `ExecuteClick`). To search inside Shadow DOM, add **`searchShadow:=True`** to the same method; there is no separate Shadow method family (the `ExecuteShadow*` methods of v6.3 were removed in v6.4). `AddIdleIgnoreSelector` (and the equivalent `IgnoreSelectors` property) is the only remaining entry point that takes a CSS selector: it does not target an element for an action, but filters DOM mutations out of SPA-idle detection.
 
@@ -49,6 +49,8 @@ This page reflects the **v7.0** API and runtime behavior.
 > **Faster Discovery Log recording (v6.8):** The Recorder parses browser events with a faster parser that produces the same results as `WebJsonConverter`. Parsing took about a third of the previous time in testing, so the Recorder falls behind the browser less often on busy sites. No code changes are needed.
 
 > **Click default restored (v6.9):** `UseTrustedClick` defaults to `False` again, so `ExecuteClick` uses JavaScript `element.click()` as in v6.5 and earlier. With the v6.6–v6.8 default (`True`), Google Flights search failed in 3 out of 3 runs ("Oops, something went wrong"). Code that relied on native pointer clicks must now set `bidi.UseTrustedClick = True`. Downloads, new tabs/windows, and file dialogs always use native pointer clicks and are not affected.
+
+> **Search boxes and log details (v7.1):** `ExecuteInputValue` no longer waits 3 seconds on `type="search"`, `url`, and `tel` inputs; with `useKeyEvents:=False` it also stops falling back to key-by-key input on them. While a Discovery Log is recording, the URL passed to `ExecuteNavigateAndGetStatus` is logged as `[NAV-TARGET]` exactly as given, and each wrapper context recovery is logged as `[RECOVERY]`. No code changes are needed.
 
 ---
 
@@ -126,6 +128,8 @@ End If
 
 > The post-navigation synchronization is the same SPA-idle wait used after actions, so it consumes a signal armed with `ArmNetworkSignal` before the call (see [Arming before navigation](#arming-before-navigation)). A post-navigation wait that ends in TIMEOUT does not raise an error; the method still returns the HTTP status. Check the Discovery Log (`[SPA-WAIT-END]`) when the wait result matters.
 
+> While a Discovery Log is recording, this method writes `[NAV-TARGET] url=<targetUrl>` before navigating (v7.1). The URL is logged exactly as given, query values and fragment included, so code generated from the log can open the same page. The line is not redacted; review it before sharing the log.
+
 > This method returns the real correlated main-document HTTP status. It does not synthesize `"200"` / `"500"` results: protocol or navigation failures are raised as errors, while an actual HTTP error response such as `404` is returned as its real status.
 
 #### ExecuteTraverseHistory(delta, [waitNetworkIdle], [minStableMs], [maxTimeoutMs], [contextId])
@@ -192,6 +196,8 @@ bidi.ExecuteClick "//button[contains(., 'Done')]"
 Inputs text while protecting against stale or replaced input targets. The default `useKeyEvents:=True` path focuses the control and inserts the requested text character by character, allowing controlled inputs to observe progressive changes instead of relying on a single `.value` overwrite.
 
 If `useNativeKeys:=True`, the method uses WebDriver BiDi `input.performActions` for native key input. If `useKeyEvents:=False`, it uses the historical JavaScript `execCommand`/fallback input path. `useNativeKeys` takes precedence when both options are specified.
+
+Before typing, the default and `useKeyEvents:=False` paths wait until the focused element is a text field: a `<textarea>`, or an `<input>` whose type is `text`, `search`, `url`, or `tel` or that has no type (v7.1; earlier versions accepted only `text` and no type). On other input types the wait runs to its 3-second limit, and `useKeyEvents:=False` then falls back to the default path, which the Discovery Log records as `[INPUT-BULK-FALLBACK]`.
 
 `selectAllFirst:=True` (Default: False) prepends a native `Ctrl+A` chord before the requested keys, so the existing value is replaced by a real keyboard gesture. It applies only together with `useNativeKeys:=True`; the other input paths ignore it.
 
@@ -1131,6 +1137,9 @@ The Discovery Log records network responses, DOM changes, suppressed background 
 * Which resources may be safely blocked
 * Whether the current wait thresholds are appropriate
 * Which element an action chose when its XPath matched several (`[LOCATE-PREFER-VISIBLE]`), and why a trusted click fell back (`[TRUSTED-HITTEST]`)
+* Which URL the run started from (`[NAV-TARGET]`, v7.1), and whether a delay was spent on context recovery (`[RECOVERY]`, v7.1)
+
+The log does not record the text typed into fields. When giving a log to an AI, also tell it what you typed; the log's analysis request tells the AI to ask for values it cannot find.
 
 ```VBA
 ' Start log recording (excluding noisy image/CSS logs)
