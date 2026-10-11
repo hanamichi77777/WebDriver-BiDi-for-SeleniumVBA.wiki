@@ -36,7 +36,7 @@ With driver
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v7.2** API and runtime behavior.
+This page reflects the **v7.3** API and runtime behavior.
 
 > **Locator rule (v6.4):** Every API that targets an element takes an **XPath**. Method names carry no `ByXPath` suffix (for example, `ExecuteClick`). To search inside Shadow DOM, add **`searchShadow:=True`** to the same method; there is no separate Shadow method family (the `ExecuteShadow*` methods of v6.3 were removed in v6.4). `AddIdleIgnoreSelector` (and the equivalent `IgnoreSelectors` property) is the only remaining entry point that takes a CSS selector: it does not target an element for an action, but filters DOM mutations out of SPA-idle detection.
 
@@ -53,6 +53,8 @@ This page reflects the **v7.2** API and runtime behavior.
 > **Search boxes and log details (v7.1):** `ExecuteInputValue` no longer waits 3 seconds on `type="search"`, `url`, and `tel` inputs; with `useKeyEvents:=False` it also stops falling back to key-by-key input on them. While a Discovery Log is recording, the URL passed to `ExecuteNavigateAndGetStatus` is logged as `[NAV-TARGET]` exactly as given, and each wrapper context recovery is logged as `[RECOVERY]`. No code changes are needed.
 
 > **Recording the elements you operate (v7.2):** `StartDiscoveryLog` takes a new optional argument, `captureUserActions` (default `False`). With `True`, each element you press, click, focus, or change during a manual recording is written to the log as a `[USER-ACTION]` line, with locator attributes an AI can build XPaths from. Typed text is never recorded. Existing calls behave as before. See [StartDiscoveryLog](#startdiscoverylogexcludeimagesandcss-captureuseractions).
+
+> **STOP tab for manual recording (v7.3):** `OpenDiscoveryStopTab` opens a separate tab with a **STOP RECORDING** button. Clicking it, or closing that tab, ends `RecordEventsForSeconds` early, so a manual recording no longer has to run for a fixed time. The target page is not changed. See [OpenDiscoveryStopTab](#opendiscoverystoptab).
 
 ---
 
@@ -1175,13 +1177,15 @@ Typed text is never recorded: a text field shows only `valueLen=` (its length). 
 ```VBA
 bidi.StartDiscoveryLog excludeImagesAndCss:=True, captureUserActions:=True
 bidi.ExecuteNavigateAndGetStatus url
-bidi.RecordEventsForSeconds 60     ' Operate the page by hand now
+bidi.OpenDiscoveryStopTab               ' v7.3: separate STOP tab
+bidi.RecordEventsForSeconds 300         ' Operate by hand; STOP or closing the tab ends it early
+bidi.CloseDiscoveryStopTab
 bidi.StopAndSaveDiscoveryLog
 ```
 
 `Main09` in `BiDi_Sample` does this. Keep in mind:
 
-* A text field reports `change` when it loses focus. Press Tab after the last input before the recording ends.
+* A text field reports `change` when it loses focus. Switching to the STOP tab was enough in testing on Edge; if the last input is missing from the log, press Tab before clicking STOP.
 * Actions in a popup or a new window are not recorded.
 * A click that starts a download is recorded, but the start and end of the download are not; those events are subscribed only while `ExecuteDownloads` runs. A link with a `download` attribute shows it in the line (`<a id="download-a" href="[non-http-url]" download class>`). For a trigger without it, tell the AI which click downloads a file. Edge may also log `[NAV]` lines for `downloads-hub/` from its own download panel; these are not page navigations.
 * Some sites rewrite a frame in place with `document.open()`, which removes the listeners. `RecordEventsForSeconds` reattaches them about 0.3–0.5 s later and logs `[USER-ACTION-REHOOK]`. An action within that gap may be missed. The reattachment runs only inside `RecordEventsForSeconds`.
@@ -1190,6 +1194,34 @@ bidi.StopAndSaveDiscoveryLog
 * If the listener script could not be removed at the end of a previous recording, `StartDiscoveryLog` raises an error. Close the browser and start a new session with a new `BiDiCommandWrapper`.
 
 Call `StartDiscoveryLog` before `ExecuteNavigateAndGetStatus` to include the initial page load. The log then shows whether the page keeps loading data or rendering after the load event, which helps decide whether the first action after navigation needs an explicit signal.
+
+#### OpenDiscoveryStopTab
+
+Opens a separate tab titled *BiDi Recorder - Stop* with a **STOP RECORDING** button, then brings the recorded tab back to the front (v7.3). Returns the new tab's browsing-context ID. Call it after `StartDiscoveryLog` and the first navigation, and before `RecordEventsForSeconds`.
+
+While `RecordEventsForSeconds` runs, it returns early when:
+
+* **STOP RECORDING is clicked:** logged as `[DISCOVERY-STOP] source=control-tab`.
+* **The STOP tab is closed:** logged as `[DISCOVERY-STOP] source=control-tab-closed`.
+
+If neither happens, it runs for the given seconds and logs `[DISCOVERY-STOP] source=time-limit`. `[DISCOVERY-CONTROL] status=ready` marks when the tab was opened.
+
+Nothing is added to the recorded page. The button lives in the separate tab, and the stop message is accepted only from that tab and only with the token of the current recording, so the recorded page cannot end the recording. The STOP click is not written as a `[USER-ACTION]`. It works with or without `captureUserActions`.
+
+Only one STOP tab can be open at a time. `StartDiscoveryLog` raises an error while a STOP tab from the previous recording is still registered; call `CloseDiscoveryStopTab` first.
+
+#### CloseDiscoveryStopTab
+
+Closes the STOP tab opened by `OpenDiscoveryStopTab` (v7.3). If the user already closed it, nothing is sent. It does not stop the recording; call it before `StopAndSaveDiscoveryLog`. Calling it when no STOP tab is open does nothing.
+
+#### DiscoveryStopRequested
+
+`True` when the last recording was ended from the STOP tab, by the button or by closing the tab (v7.3). `False` when it ran to its time limit.
+
+```VBA
+bidi.RecordEventsForSeconds 300
+If bidi.DiscoveryStopRequested Then Debug.Print "Stopped by the user"
+```
 
 #### StopAndSaveDiscoveryLog([filePath])
 
