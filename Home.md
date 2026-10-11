@@ -36,7 +36,7 @@ With driver
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v7.1** API and runtime behavior.
+This page reflects the **v7.2** API and runtime behavior.
 
 > **Locator rule (v6.4):** Every API that targets an element takes an **XPath**. Method names carry no `ByXPath` suffix (for example, `ExecuteClick`). To search inside Shadow DOM, add **`searchShadow:=True`** to the same method; there is no separate Shadow method family (the `ExecuteShadow*` methods of v6.3 were removed in v6.4). `AddIdleIgnoreSelector` (and the equivalent `IgnoreSelectors` property) is the only remaining entry point that takes a CSS selector: it does not target an element for an action, but filters DOM mutations out of SPA-idle detection.
 
@@ -51,6 +51,8 @@ This page reflects the **v7.1** API and runtime behavior.
 > **Click default restored (v6.9):** `UseTrustedClick` defaults to `False` again, so `ExecuteClick` uses JavaScript `element.click()` as in v6.5 and earlier. With the v6.6–v6.8 default (`True`), Google Flights search failed in 3 out of 3 runs ("Oops, something went wrong"). Code that relied on native pointer clicks must now set `bidi.UseTrustedClick = True`. Downloads, new tabs/windows, and file dialogs always use native pointer clicks and are not affected.
 
 > **Search boxes and log details (v7.1):** `ExecuteInputValue` no longer waits 3 seconds on `type="search"`, `url`, and `tel` inputs; with `useKeyEvents:=False` it also stops falling back to key-by-key input on them. While a Discovery Log is recording, the URL passed to `ExecuteNavigateAndGetStatus` is logged as `[NAV-TARGET]` exactly as given, and each wrapper context recovery is logged as `[RECOVERY]`. No code changes are needed.
+
+> **Recording the elements you operate (v7.2):** `StartDiscoveryLog` takes a new optional argument, `captureUserActions` (default `False`). With `True`, each element you press, click, focus, or change during a manual recording is written to the log as a `[USER-ACTION]` line, with locator attributes an AI can build XPaths from. Typed text is never recorded. Existing calls behave as before. See [StartDiscoveryLog](#startdiscoverylogexcludeimagesandcss-captureuseractions).
 
 ---
 
@@ -1124,7 +1126,7 @@ bidi.AllowUiPump = True
 
 This setting applies to guarded connection/command waits. Short Discovery Log recording through `RecordEventsForSeconds` retains its own UI-yield behavior.
 
-#### StartDiscoveryLog([excludeImagesAndCss])
+#### StartDiscoveryLog([excludeImagesAndCss], [captureUserActions])
 
 Records events occurring inside the browser in an "AI-decipherable format." By feeding the saved logs to Gemini or ChatGPT, you can achieve "AI-Ready" debugging where error causes and suitable synchronization conditions can be analyzed.
 
@@ -1149,6 +1151,43 @@ bidi.StartDiscoveryLog excludeImagesAndCss:=True
 ```
 
 Recording continues until `StopAndSaveDiscoveryLog` is called.
+
+* **excludeImagesAndCss** (Boolean): Leave common image/CSS entries out of the log (Default: True). It filters log entries only and does not block the resources.
+* **captureUserActions** (Boolean): Record the elements operated by hand (Default: False, v7.2). See below.
+
+##### Recording the elements you operate (v7.2)
+
+With `captureUserActions:=True`, the wrapper installs a small listener script in the page and in every frame under it, before the page loads. Each `pointerdown`, `click`, `focusin`, and `change` you make is written to the log as a `[USER-ACTION]` line:
+
+```
+[5.35s] [USER-ACTION] realm=... | seq=1 | ctx=F52D85B6... | frameUrl=www.customs.go.jp/toukei/srch/jccht01j.htm | ctxUrl=www.customs.go.jp/toukei/srch/jccht00d.htm | event=pointerdown | target=<label for="la_imp"> | actionable=<label for="la_imp"> | text=輸入 | scope=document | ancestor1=<p class> | ancestor2=<div class> | ancestor3=<div id="contents"> | at=5.34s
+```
+
+A line describes the element and its context:
+
+* The element's tag and locator attributes: `id`, `role`, `name`, `type`, `placeholder`, `title`, `for`, and `aria-*`. Of the `data-*` attributes, only `data-testid`, `data-test`, `data-qa`, `data-cy`, and a date-shaped `data-iso` keep their values; others keep only their names. Other attributes, such as `class`, keep only their names.
+* The clickable ancestor, nearby ancestors, child labels, and the Shadow DOM host, when present.
+* For a `<select>` change, the visible text of the chosen option (`selectedText`).
+* The frame: `ctx` is the browsing context, `frameUrl` is the page's current location, and `ctxUrl` is the URL the frame was loaded from (`(pending)` until known). URLs keep only the host and path; the query and fragment are dropped.
+
+Typed text is never recorded: a text field shows only `valueLen=` (its length). Button-type `INPUT` elements keep their displayed label. Tell the AI the text you typed.
+
+```VBA
+bidi.StartDiscoveryLog excludeImagesAndCss:=True, captureUserActions:=True
+bidi.ExecuteNavigateAndGetStatus url
+bidi.RecordEventsForSeconds 60     ' Operate the page by hand now
+bidi.StopAndSaveDiscoveryLog
+```
+
+`Main09` in `BiDi_Sample` does this. Keep in mind:
+
+* A text field reports `change` when it loses focus. Press Tab after the last input before the recording ends.
+* Actions in a popup or a new window are not recorded.
+* A click that starts a download is recorded, but the start and end of the download are not; those events are subscribed only while `ExecuteDownloads` runs. A link with a `download` attribute shows it in the line (`<a id="download-a" href="[non-http-url]" download class>`). For a trigger without it, tell the AI which click downloads a file. Edge may also log `[NAV]` lines for `downloads-hub/` from its own download panel; these are not page navigations.
+* Some sites rewrite a frame in place with `document.open()`, which removes the listeners. `RecordEventsForSeconds` reattaches them about 0.3–0.5 s later and logs `[USER-ACTION-REHOOK]`. An action within that gap may be missed. The reattachment runs only inside `RecordEventsForSeconds`.
+* `[USER-ACTION-STATS]` at the end of the log summarizes the counts. `rehookGone` counts frames that had already disappeared, for example after moving to another page; this is normal.
+* Labels, button text, and `selectedText` may contain personal information. Review the whole log before sharing it.
+* If the listener script could not be removed at the end of a previous recording, `StartDiscoveryLog` raises an error. Close the browser and start a new session with a new `BiDiCommandWrapper`.
 
 Call `StartDiscoveryLog` before `ExecuteNavigateAndGetStatus` to include the initial page load. The log then shows whether the page keeps loading data or rendering after the load event, which helps decide whether the first action after navigation needs an explicit signal.
 
