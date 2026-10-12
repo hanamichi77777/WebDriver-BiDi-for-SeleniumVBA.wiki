@@ -36,7 +36,7 @@ With driver
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v7.3** API and runtime behavior.
+This page reflects the **v7.4** API and runtime behavior.
 
 > **Locator rule (v6.4):** Every API that targets an element takes an **XPath**. Method names carry no `ByXPath` suffix (for example, `ExecuteClick`). To search inside Shadow DOM, add **`searchShadow:=True`** to the same method; there is no separate Shadow method family (the `ExecuteShadow*` methods of v6.3 were removed in v6.4). `AddIdleIgnoreSelector` (and the equivalent `IgnoreSelectors` property) is the only remaining entry point that takes a CSS selector: it does not target an element for an action, but filters DOM mutations out of SPA-idle detection.
 
@@ -55,6 +55,8 @@ This page reflects the **v7.3** API and runtime behavior.
 > **Recording the elements you operate (v7.2):** `StartDiscoveryLog` takes a new optional argument, `captureUserActions` (default `False`). With `True`, each element you press, click, focus, or change during a manual recording is written to the log as a `[USER-ACTION]` line, with locator attributes an AI can build XPaths from. Typed text is never recorded. Existing calls behave as before. See [StartDiscoveryLog](#startdiscoverylogexcludeimagesandcss-captureuseractions).
 
 > **STOP tab for manual recording (v7.3):** `OpenDiscoveryStopTab` opens a separate tab with a **STOP RECORDING** button. Clicking it, or closing that tab, ends `RecordEventsForSeconds` early, so a manual recording no longer has to run for a fixed time. The target page is not changed. See [OpenDiscoveryStopTab](#opendiscoverystoptab).
+
+> **Downloads in the Discovery Log and a faster STOP (v7.4):** `StartDiscoveryLog` also records downloads as `[DOWNLOAD-WILL-BEGIN]` / `[DOWNLOAD-END]`, so the AI can see which click started a file download. The saved log keeps only the file name of each download, not its folder. Saving after STOP no longer waits 30 seconds for each embedded frame that does not answer; the limit is 2 seconds. No code changes are needed. See [Recording downloads](#recording-downloads-v74).
 
 ---
 
@@ -493,6 +495,8 @@ A same-filename collision is treated as structural because multiple browser tran
 `filePath` is browser-reported information. `ExecuteDownloads` does **not** treat it as proof that the file currently exists on disk, has a particular size or hash, or will never be renamed, overwritten, or removed by another process.
 
 Perform a separate filesystem check when business logic requires those guarantees.
+
+The returned `filePath` is the full path. In the Discovery Log, `[DOWNLOAD-END]` and `[DOWNLOAD-BATCH-END-MATCHED]` show only the file name (v7.4), so a log can be shared without revealing local folders.
 
 #### SetDownloadFolder(folderPath)
 
@@ -1142,6 +1146,7 @@ The Discovery Log records network responses, DOM changes, suppressed background 
 * Whether the current wait thresholds are appropriate
 * Which element an action chose when its XPath matched several (`[LOCATE-PREFER-VISIBLE]`), and why a trusted click fell back (`[TRUSTED-HITTEST]`)
 * Which URL the run started from (`[NAV-TARGET]`, v7.1), and whether a delay was spent on context recovery (`[RECOVERY]`, v7.1)
+* Which actions started a file download, and whether the browser reported it complete (`[DOWNLOAD-WILL-BEGIN]` / `[DOWNLOAD-END]`, v7.4)
 
 The log does not record the text typed into fields. When giving a log to an AI, also tell it what you typed; the log's analysis request tells the AI to ask for values it cannot find.
 
@@ -1187,13 +1192,30 @@ bidi.StopAndSaveDiscoveryLog
 
 * A text field reports `change` when it loses focus. Switching to the STOP tab was enough in testing on Edge; if the last input is missing from the log, press Tab before clicking STOP.
 * Actions in a popup or a new window are not recorded.
-* A click that starts a download is recorded, but the start and end of the download are not; those events are subscribed only while `ExecuteDownloads` runs. A link with a `download` attribute shows it in the line (`<a id="download-a" href="[non-http-url]" download class>`). For a trigger without it, tell the AI which click downloads a file. Edge may also log `[NAV]` lines for `downloads-hub/` from its own download panel; these are not page navigations.
+* Since v7.4 the start and end of a download are recorded too; see [Recording downloads](#recording-downloads-v74). Edge may also log `[NAV]` lines for `downloads-hub/` from its own download panel; these are not page navigations.
+* URLs in a line (`href`, `src`, `frameUrl`) are resolved to absolute form and stripped of their query. They are not the page's literal attributes, so do not match them exactly with `@href='...'`; a relative `href` on the page will not match. Use an ancestor `id`, the visible text, or a distinctive part of the path instead.
+* A click that the page performs itself with `element.click()` is recorded in the same form as a click you made. If one click of yours makes the page click other elements, the log shows all of them; tell the AI which clicks were yours.
 * Some sites rewrite a frame in place with `document.open()`, which removes the listeners. `RecordEventsForSeconds` reattaches them about 0.3–0.5 s later and logs `[USER-ACTION-REHOOK]`. An action within that gap may be missed. The reattachment runs only inside `RecordEventsForSeconds`.
 * `[USER-ACTION-STATS]` at the end of the log summarizes the counts. `rehookGone` counts frames that had already disappeared, for example after moving to another page; this is normal.
 * Labels, button text, and `selectedText` may contain personal information. Review the whole log before sharing it.
 * If the listener script could not be removed at the end of a previous recording, `StartDiscoveryLog` raises an error. Close the browser and start a new session with a new `BiDiCommandWrapper`.
 
 Call `StartDiscoveryLog` before `ExecuteNavigateAndGetStatus` to include the initial page load. The log then shows whether the page keeps loading data or rendering after the load event, which helps decide whether the first action after navigation needs an explicit signal.
+
+##### Recording downloads (v7.4)
+
+`StartDiscoveryLog` subscribes to the browser's download events, so a download is written to the timeline whether you started it by hand or `ExecuteDownloads` started it:
+
+```text
+[DOWNLOAD-WILL-BEGIN] ctx=... | download=(missing) | navigation=00d51a00-... | filename=630272.xlsx | url=<normalized key>
+[DOWNLOAD-END] ctx=... | download=(missing) | navigation=00d51a00-... | status=complete | filepath=630272 (1).xlsx
+```
+
+* **Pairing:** The two lines of one download share the `navigation` ID. Edge left `download` empty (`(missing)`) in every test; the pair is then matched by `ctx` + `navigation`.
+* **Privacy:** In the saved log, `url` goes through the same normalization as network keys, which removes most query values, and `filepath` is only the file name. Normalization keeps `rpcids` and identifier-shaped `action` values and does not touch the path, so review the log before sharing it. The Immediate Window (with `DebugMode`) still shows both in full.
+* **Status:** `complete` and `canceled` are the browser's report; the file on disk is not checked. A `[RES] 200` followed by `[ERR] net::ERR_ABORTED` for the same file is often just the handoff to the download manager and does not by itself mean success or failure.
+* **Availability:** The `CONFIG` line shows `downloadEvents=on`. If the browser refuses the subscription it shows `unavailable` and the recording continues without download lines; a log without download lines then says nothing about whether a download happened.
+* **Replay:** Use `ExecuteDownloads` for each click followed by `[DOWNLOAD-WILL-BEGIN]`.
 
 #### OpenDiscoveryStopTab
 
@@ -1232,6 +1254,8 @@ Stops Discovery Log recording and saves the captured timeline to the specified f
 The log is saved as UTF-8 without a byte-order mark (BOM) and includes the analysis request, configuration details, signal diagnostics, suppressed-noise summary, and the recorded timeline.
 
 Near the end of the log, the `[RECORDER-QUEUE-STATS]` line shows whether the Recorder kept up with the browser. If `asyncLossSinceStart` is not 0, some events were lost; since v6.8 the part lost because a single message exceeded the 5 MiB receive limit is shown in parentheses, for example `asyncLossSinceStart=2 (transportOversize=2)`. Such messages are usually image requests whose URL is a huge `data:` URI, and this loss is expected.
+
+With `captureUserActions`, the method first removes the recorder's listeners from every frame. Since v7.4 each frame gets at most 2 seconds to answer (v7.3: 30 seconds). A frame that does not answer, typically an embedded social-media button, is named in a `[USER-ACTION-CLEANUP-WARN] ctx=...` line and the save continues; the listeners left there do nothing after the recording ends.
 
 ```VBA
 ' Stop recording and save the AI-ready log
