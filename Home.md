@@ -32,31 +32,109 @@ With driver
 
 <img width="752" height="504" alt="WebDriver BiDi" src="https://github.com/user-attachments/assets/3cde0140-35fa-42eb-a227-24d64588439f" />
 
-# 2 Wrapper Functions
+# 2 Getting Started: Build an Automation Module from a Manual Recording
+
+Operate the target site by hand in the browser, and you have what an AI needs to write the code: the Discovery Log. In most cases you do not need to look up XPaths yourself.
+
+## (1) Preparation
+
+Once the setup in section 1 is done, you are ready. The published `SeleniumVBA_BiDi.xlsm` is already set up.
+Use `Main09` in the standard module `BiDi_Sample`. In the VBE, place the cursor inside `Main09` and press F5.
+
+## (2) Record
+
+1. When `Main09` starts, an input box asks for the URL of the page to record (default: `https://note.com/`).
+2. The page opens, and a separate tab with a **STOP RECORDING** button appears. The recorded tab then comes back to the front.
+3. Wait until the page has finished loading, then perform the actions you want to automate by hand. After each action, wait until the page has settled before starting the next one. Each action's requests and screen changes then form a separate block in the log, and the AI can tell the actions apart.
+4. When you have finished, switch to the STOP tab and click the button (closing the tab with × also ends the recording). If you do neither, the recording ends 300 seconds after the STOP tab opened.
+5. `discovery_log.txt` is saved in the same folder as the workbook.
+
+> **After typing last:** A text field reports its value when it loses focus. If the last input is missing from the log, press Tab before clicking STOP.
+> **Not recorded:** Actions in a popup or a new window are not recorded.
+
+## (3) Give the log to an AI
+
+Give the AI these three files:
+
+* `discovery_log.txt`
+* `BiDiCommandWrapper.cls`
+* `BiDi_Sample.bas`
+
+Here is an example request. Copy it as is and change only the last line.
+
+```text
+Create a new standalone standard module (.bas) that replays the actions recorded in discovery_log.txt.
+Use BiDiCommandWrapper.cls and BiDi_Sample.bas as references, and follow these rules:
+- Number each action you infer from the log and describe it in a comment (for example: ' [3] Type the origin and pick a suggestion)
+- Immediately before each action whose completion matters, arm the completion signal identified in the log
+- Build each XPath from that action's [USER-ACTION] line, using id, aria-label, role, name, placeholder, data-testid, or a label's text. Mark uncertain XPaths in a comment
+- Do not match href or src from a [USER-ACTION] line exactly (use an ancestor id, the visible text, or a distinctive part of the path)
+- For each click followed by [DOWNLOAD-WILL-BEGIN], use ExecuteDownloads instead of ExecuteClick
+- Use only APIs and arguments that can be verified in the supplied source code
+Text I typed: "Sapporo" in the origin field
+```
+
+The log records only the length of typed text, so tell the AI what you typed in the request. When a value is missing from the log, the AI asks you for it; answer its questions.
+
+A page sometimes clicks other elements by itself when you click once (for example, a page that starts several downloads from one click). Such clicks are recorded in the same form as the clicks you made. If you do not tell the AI which clicks were yours, the generated code may repeat the page's own clicks.
+
+Continue the following steps in the same AI conversation.
+
+## (4) Run
+
+Import the module the AI created into the workbook (VBE: File → Import File), then press F5.
+
+## (5) When it does not work
+
+An `Element not found` error means an XPath did not find its element. A common cause is an XPath that matches a link's `href` exactly.
+
+```VBA
+' Example that is not found
+bidi.ExecuteClick "//a[@href='https://example.jp/menu/']"
+```
+
+The `href` in the log has been resolved to an absolute URL by the browser and stripped of its query. It can differ from the value written in the page's HTML, so an exact match may fail. Using an ancestor's id from the same log line, such as `ancestor1=<li id="nav3">`, the XPath can be rewritten as follows.
+
+```VBA
+' Rewritten with the ancestor's id
+bidi.ExecuteClick "//li[@id='nav3']//a"
+```
+
+If that still does not work, open the browser's DevTools (F12), show the intended element and two or three levels of its ancestors in the Elements panel, and give the AI a screenshot. The element to operate is often a parent of the visible text. If an attribute value is long or easy to misread, also paste that value or the element's outerHTML as text.
+
+## (6) Re-run with recording and refine
+
+Run the module with recording enabled and give the new log to the AI. Have it check that the signals arrived (`[SPA-SIGNAL-HIT]`) and that no wait finished too early (`[SPA-CONSENSUS-SUSPECT]`), and ask it for fixes.
+
+A successful wait does not mean the data is right. After important steps, also have the AI add checks of counts or text. Repeat until the workflow runs reliably.
+
+## (7) Sites that require login
+
+On sites with multi-factor authentication or similar checks, log in by hand and automate only the steps after it. `Main04` in the sample shows this pattern: `ExecuteIsUrlContains` waits until the URL changes to the logged-in page before continuing. No password needs to be kept in the code or the environment.
+
+When asking the AI, say: "Start like Main04: let me log in by hand, and continue when the URL contains ___." `Main04` waits up to 30 seconds for the login, so lengthen the wait if needed.
+
+## (8) Before sharing a log
+
+The log keeps button and label text, the text of chosen options, and the URL entered at startup (`[NAV-TARGET]`, recorded as is, query included). Review the whole log for personal or internal information before giving it to an AI or publishing it.
+
+# 3 Wrapper Functions
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v7.4** API and runtime behavior.
+This page reflects the **v7.4** API and runtime behavior. For the changes in each version, see [Release Notes](Release-Notes).
 
-> **Locator rule (v6.4):** Every API that targets an element takes an **XPath**. Method names carry no `ByXPath` suffix (for example, `ExecuteClick`). To search inside Shadow DOM, add **`searchShadow:=True`** to the same method; there is no separate Shadow method family (the `ExecuteShadow*` methods of v6.3 were removed in v6.4). `AddIdleIgnoreSelector` (and the equivalent `IgnoreSelectors` property) is the only remaining entry point that takes a CSS selector: it does not target an element for an action, but filters DOM mutations out of SPA-idle detection.
+## 📐 Basic Rules
 
-> **Multiple matches (v6.5):** When an XPath matches several elements, `ExecuteClick`, `ExecuteInputValue`, `ExecuteSelectValue`, and the triggers of `ExecuteDownloads`, `ExecuteOpenNewContext`, and `ExecuteSetFileSelectionViaDialog` use the **first visible** match. With no visible match, the first match is used. Readers (`ExecuteGet*`, `ExecuteIsElementVisible`) and `ExecuteSetFiles` always use the first match in document order. Set `bidi.PreferVisibleMatch = False` to restore the v6.4 behavior.
+**Locators:** Every API that targets an element takes an **XPath**. To search inside Shadow DOM, add **`searchShadow:=True`** to the same method; there is no separate Shadow method family. `AddIdleIgnoreSelector` (and the equivalent `IgnoreSelectors` property) is the only entry point that takes a CSS selector: it does not target an element for an action, but filters DOM mutations out of SPA-idle detection.
 
-> **Wait deadline (v6.7):** `maxTimeoutMs` is now the real upper limit of a wait. Every command the wait sends to the browser, including retries and recovery after a page navigation, is kept within the remaining time, so a wait ends just after its deadline (within tens of milliseconds in testing). A timeout is handled as before; it now simply happens on time. A lost session is reported as `vbObjectError + 1030`, not as a timeout. `WaitForUrlStability` is outside this rule and keeps its own timing.
+**Multiple matches:** When an XPath matches several elements, `ExecuteClick`, `ExecuteInputValue`, `ExecuteSelectValue`, and the triggers of `ExecuteDownloads`, `ExecuteOpenNewContext`, and `ExecuteSetFileSelectionViaDialog` use the **first visible** match. With no visible match, the first match is used. Readers (`ExecuteGet*`, `ExecuteIsElementVisible`) and `ExecuteSetFiles` always use the first match in document order. Set `bidi.PreferVisibleMatch = False` to use the first match in document order everywhere.
 
-> **No element objects:** The wrapper does not keep element references. Each call resolves the element from its XPath at that moment, so no stale object is left behind after the page re-renders or navigates. Write XPaths on stable attributes (`id`, `data-*`, `aria-label`) rather than positions. SeleniumVBA's own `WebElement` remains available from the `WebDriver` object.
+**No element objects:** The wrapper does not keep element references. Each call resolves the element from its XPath at that moment, so no stale object is left behind after the page re-renders or navigates. Write XPaths on stable attributes (`id`, `data-*`, `aria-label`) rather than positions. SeleniumVBA's own `WebElement` remains available from the `WebDriver` object.
 
-> **Faster Discovery Log recording (v6.8):** The Recorder parses browser events with a faster parser that produces the same results as `WebJsonConverter`. Parsing took about a third of the previous time in testing, so the Recorder falls behind the browser less often on busy sites. No code changes are needed.
+**Wait deadline:** `maxTimeoutMs` is the real upper limit of a wait. Every command the wait sends to the browser, including retries and recovery after a page navigation, is kept within the remaining time. A lost session is reported as `vbObjectError + 1030`, not as a timeout. `WaitForUrlStability` is outside this rule and keeps its own timing.
 
-> **Click default restored (v6.9):** `UseTrustedClick` defaults to `False` again, so `ExecuteClick` uses JavaScript `element.click()` as in v6.5 and earlier. With the v6.6–v6.8 default (`True`), Google Flights search failed in 3 out of 3 runs ("Oops, something went wrong"). Code that relied on native pointer clicks must now set `bidi.UseTrustedClick = True`. Downloads, new tabs/windows, and file dialogs always use native pointer clicks and are not affected.
-
-> **Search boxes and log details (v7.1):** `ExecuteInputValue` no longer waits 3 seconds on `type="search"`, `url`, and `tel` inputs; with `useKeyEvents:=False` it also stops falling back to key-by-key input on them. While a Discovery Log is recording, the URL passed to `ExecuteNavigateAndGetStatus` is logged as `[NAV-TARGET]` exactly as given, and each wrapper context recovery is logged as `[RECOVERY]`. No code changes are needed.
-
-> **Recording the elements you operate (v7.2):** `StartDiscoveryLog` takes a new optional argument, `captureUserActions` (default `False`). With `True`, each element you press, click, focus, or change during a manual recording is written to the log as a `[USER-ACTION]` line, with locator attributes an AI can build XPaths from. Typed text is never recorded. Existing calls behave as before. See [StartDiscoveryLog](#startdiscoverylogexcludeimagesandcss-captureuseractions).
-
-> **STOP tab for manual recording (v7.3):** `OpenDiscoveryStopTab` opens a separate tab with a **STOP RECORDING** button. Clicking it, or closing that tab, ends `RecordEventsForSeconds` early, so a manual recording no longer has to run for a fixed time. The target page is not changed. See [OpenDiscoveryStopTab](#opendiscoverystoptab).
-
-> **Downloads in the Discovery Log and a faster STOP (v7.4):** `StartDiscoveryLog` also records downloads as `[DOWNLOAD-WILL-BEGIN]` / `[DOWNLOAD-END]`, so the AI can see which click started a file download. The saved log keeps only the file name of each download, not its folder. Saving after STOP no longer waits 30 seconds for each embedded frame that does not answer; the limit is 2 seconds. No code changes are needed. See [Recording downloads](#recording-downloads-v74).
+**How clicks are made:** By default, `ExecuteClick` clicks with JavaScript `element.click()`. Set `bidi.UseTrustedClick = True` only for sites that need native pointer clicks. File dialogs, new tab/window capture, and download triggers always use native pointer clicks, regardless of this setting.
 
 ---
 
@@ -96,10 +174,13 @@ This page reflects the **v7.4** API and runtime behavior.
 | | `ExecuteEnableResourceBlocking` | Blocks the loading of images, ads, etc. Minimizes network load and dramatically improves execution speed. |
 | | `ExecuteWebExtensionInstall` | **Installs a browser extension dynamically** through WebDriver BiDi `webExtension.install`, with protocol-response validation. |
 | | `AllowUiPump` | Controls guarded Office `DoEvents` during connection and command-correlation waits. Default: `False`. Set to `True` only when UI responsiveness is required during long synchronous waits and VBA re-entry is acceptable. |
-| | `PreferVisibleMatch` | When an XPath matches several elements, actions use the first visible match (Default: `True`). Set `False` to use the first match in document order, as in v6.4. |
-| | `UseTrustedClick` | `False` (default since v6.9): clicks with JavaScript `element.click()`. `True`: clicks with a native pointer click (`isTrusted=true`) after checking that the target is topmost at its center, and falls back to `element.click()` when it is covered. Enable only for sites that reject JavaScript clicks. |
+| | `PreferVisibleMatch` | When an XPath matches several elements, actions use the first visible match (Default: `True`). Set `False` to use the first match in document order. |
+| | `UseTrustedClick` | `False` (default): clicks with JavaScript `element.click()`. `True`: clicks with a native pointer click (`isTrusted=true`) after checking that the target is topmost at its center, and falls back to `element.click()` when it is covered. Enable only for sites that reject JavaScript clicks. |
 | **AI Collaboration** | `StartDiscoveryLog` | Records browser communication, errors, DOM changes, and SPA signal activity in detail. Outputs "AI-Ready" logs that LLMs such as Gemini or ChatGPT can use to diagnose causes and propose suitable wait conditions. |
 | | `StopAndSaveDiscoveryLog` | Drains queued events, stops Discovery Log recording, and saves the result as a UTF-8 file without a BOM. The specified output file is overwritten if it already exists. |
+| | `OpenDiscoveryStopTab` | Opens a **STOP RECORDING** button in a tab separate from the recorded page, to end a manual recording (v7.3). |
+| | `CloseDiscoveryStopTab` | Closes the STOP tab opened by `OpenDiscoveryStopTab` (v7.3). |
+| | `DiscoveryStopRequested` | `True` when the last recording was ended from the STOP tab, by the button or by closing the tab (v7.3). |
 
 ---
 
@@ -1264,7 +1345,7 @@ bidi.StopAndSaveDiscoveryLog "C:\temp\discovery_log.txt"
 
 The saved file can then be provided to an AI to support diagnosis and wait-condition design. In other words, the Discovery Log is not merely an execution log. It is a diagnostic tool for discovering what should be waited for when automating unknown third-party SPA sites.
 
-# 3 Operation from a launched browser
+# 4 Operation from a launched browser
 
 Based on experiments with the following code, I confirmed that WebDriver BiDi can be enabled and events can be detected even from an already launched instance of Edge.
 
@@ -1295,7 +1376,7 @@ driver.OpenBrowser caps
 
 > **Note:** Pages that were already open before `ConnectTo` are not covered by the Global Shadow DOM Unlocker. Reload such a page before using `searchShadow:=True` on closed ShadowRoots.
 
-# 4 The JavaScript-First Strategy
+# 5 The JavaScript-First Strategy
 
 In the `BiDiCommandWrapper` class, we adopt a strategy of "delegating to JavaScript" via `script.callFunction` rather than firing repetitive, native BiDi commands.
 
