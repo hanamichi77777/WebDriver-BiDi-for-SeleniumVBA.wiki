@@ -50,7 +50,8 @@ Use `Main09` in the standard module `BiDi_Sample`. In the VBE, place the cursor 
 5. `discovery_log.txt` is saved in the same folder as the workbook.
 
 > **After typing last:** A text field reports its value when it loses focus. If the last input is missing from the log, press Tab before clicking STOP.
-> **Not recorded:** Actions in a popup or a new window are not recorded.
+> **Popups and new tabs (v7.5):** Actions in a popup or a new tab opened by the recorded page are recorded too. Wait for a popup to settle before operating it, as with any page.  
+> **Dialogs:** `alert`, `confirm`, and `prompt` dialogs may close by themselves while recording. In testing on Edge they closed as soon as they appeared; this depends on the browser and the WebDriver session's prompt setting.
 
 ## (3) Give the log to an AI
 
@@ -70,6 +71,7 @@ Use BiDiCommandWrapper.cls and BiDi_Sample.bas as references, and follow these r
 - Build each XPath from that action's [USER-ACTION] line, using id, aria-label, role, name, placeholder, data-testid, or a label's text. Mark uncertain XPaths in a comment
 - Do not match href or src from a [USER-ACTION] line exactly (use an ancestor id, the visible text, or a distinctive part of the path)
 - For each click followed by [DOWNLOAD-WILL-BEGIN], use ExecuteDownloads instead of ExecuteClick
+- For actions in a context listed by [USER-ACTION-SCOPE] status=added, open that popup with ExecuteOpenNewContext and operate it with the returned context ID
 - Use only APIs and arguments that can be verified in the supplied source code
 Text I typed: "Sapporo" in the origin field
 ```
@@ -122,7 +124,7 @@ The log keeps button and label text, the text of chosen options, and the URL ent
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v7.4** API and runtime behavior. For the changes in each version, see [Release Notes](Release-Notes).
+This page reflects the **v7.5** API and runtime behavior. For the changes in each version, see [Release Notes](Release-Notes).
 
 ## 📐 Basic Rules
 
@@ -865,7 +867,7 @@ The operation is intentionally transaction-like:
 5. Accepts a newly created top-level context when it can be correlated with the owner.
 6. Returns the captured context metadata without automatically changing the wrapper's pinned main context.
 
-When `originalOpener` is present in the BiDi event, it must match the armed owner context. A context opened by an unrelated page is ignored. When `originalOpener` is unavailable, the wrapper falls back to a baseline-difference strategy and accepts only a top-level context that did not exist before the trigger.
+When `originalOpener` is present in the BiDi event, it must be the armed owner context or, since v7.5, another frame in the owner's tab. The second case covers pages where a button in one frame opens the window through a script in a sibling frame (seen on the Japan Customs trade statistics search). The result's `openerScope` tells which case matched. A context opened by another tab is ignored. When `originalOpener` is unavailable, the wrapper falls back to a baseline-difference strategy and accepts only a top-level context that did not exist before the trigger.
 
 ```VBA
 Dim opened As Dictionary
@@ -882,12 +884,13 @@ Debug.Print "Context: " & newContextId
 Debug.Print "Kind: " & CStr(opened("kind"))
 Debug.Print "Correlation: " & CStr(opened("correlation"))
 Debug.Print "Original opener: " & CStr(opened("originalOpener"))
+Debug.Print "Opener scope: " & CStr(opened("openerScope"))   ' v7.5
 ```
 
 * **triggerXPath** (String): XPath of the element that opens the new tab or window.
 * **searchTimeoutMs** (Long): Maximum time to resolve the trigger element (Default: 10000 ms).
 * **timeoutMs** (Long): Maximum time to capture the new top-level context after the trigger is clicked (Default: 10000 ms).
-* **ownerContextId** (String): Optional context that owns the trigger. When omitted, the wrapper resolves the current target context.
+* **ownerContextId** (String): Optional context that owns the trigger. When omitted, the wrapper resolves the current target context. Pass the frame's context ID when the trigger is inside a frame.
 
 The returned `Dictionary` contains:
 
@@ -901,7 +904,8 @@ The returned `Dictionary` contains:
 | `ownerClientWindow` | Client-window ID of the owner, when available. |
 | `correlation` | Correlation mode: `originalOpener` or `baseline-diff`. |
 | `candidateCount` | Number of matching new top-level candidates observed for the single trigger. |
-| `foreignIgnored` | Number of new contexts ignored because their opener did not match the owner. |
+| `foreignIgnored` | Number of new contexts ignored because their opener was neither the owner nor another frame in the owner's tab. |
+| `openerScope` | `owner` when the opener is the owner context, `same-tab` when it is another frame in the owner's tab, empty when `originalOpener` was not used (v7.5). |
 | `kind` | `tab`, `window`, or `unknown`. When both client-window IDs are available, equal IDs mean `tab`; different IDs mean `window`. |
 
 The method follows an **exactly-one-trigger / exactly-one-new-context** contract. It does not replay the trigger after an ambiguous failure. If multiple matching top-level contexts appear, lifecycle events are lost after the arm boundary, or the captured context is destroyed before capture completes, the wrapper raises an error instead of guessing which context should be returned.
@@ -1213,7 +1217,7 @@ bidi.AllowUiPump = True
 
 This setting applies to guarded connection/command waits. Short Discovery Log recording through `RecordEventsForSeconds` retains its own UI-yield behavior.
 
-#### StartDiscoveryLog([excludeImagesAndCss], [captureUserActions])
+#### StartDiscoveryLog([excludeImagesAndCss], [captureUserActions], [capturePopupActions])
 
 Records events occurring inside the browser in an "AI-decipherable format." By feeding the saved logs to Gemini or ChatGPT, you can achieve "AI-Ready" debugging where error causes and suitable synchronization conditions can be analyzed.
 
@@ -1242,6 +1246,7 @@ Recording continues until `StopAndSaveDiscoveryLog` is called.
 
 * **excludeImagesAndCss** (Boolean): Leave common image/CSS entries out of the log (Default: True). It filters log entries only and does not block the resources.
 * **captureUserActions** (Boolean): Record the elements operated by hand (Default: False, v7.2). See below.
+* **capturePopupActions** (Boolean): Also record actions in popups and new tabs opened from the recorded page (Default: True, v7.5). It takes effect only with `captureUserActions:=True`; pass `False` to record the recorded tab and its frames only. See [Recording popups and new tabs](#recording-popups-and-new-tabs-v75).
 
 ##### Recording the elements you operate (v7.2)
 
@@ -1272,7 +1277,10 @@ bidi.StopAndSaveDiscoveryLog
 `Main09` in `BiDi_Sample` does this. Keep in mind:
 
 * A text field reports `change` when it loses focus. Switching to the STOP tab was enough in testing on Edge; if the last input is missing from the log, press Tab before clicking STOP.
-* Actions in a popup or a new window are not recorded.
+* Since v7.5 actions in popups and new tabs opened from the recorded page are recorded too; see [Recording popups and new tabs](#recording-popups-and-new-tabs-v75).
+* `alert`, `confirm`, and `prompt` dialogs may close by themselves while recording. In testing on Edge they closed as soon as they appeared. This depends on the browser and the WebDriver session's prompt setting; the recorder does not handle dialogs itself.
+* `event=focusin` means only that an element gained focus. It also appears when focus returns to the opener after a popup closes, or after a Tab key press. Do not replay it alone as a click or key press (v7.5).
+* `actionable=(none)` means no button, link, form control, or ARIA widget was found on the event path, for example a click on the page background. Such a line describes only the element itself, with `targetText=` when its visible text is a short label (v7.5).
 * Since v7.4 the start and end of a download are recorded too; see [Recording downloads](#recording-downloads-v74). Edge may also log `[NAV]` lines for `downloads-hub/` from its own download panel; these are not page navigations.
 * URLs in a line (`href`, `src`, `frameUrl`) are resolved to absolute form and stripped of their query. They are not the page's literal attributes, so do not match them exactly with `@href='...'`; a relative `href` on the page will not match. Use an ancestor `id`, the visible text, or a distinctive part of the path instead.
 * A click that the page performs itself with `element.click()` is recorded in the same form as a click you made. If one click of yours makes the page click other elements, the log shows all of them; tell the AI which clicks were yours.
@@ -1282,6 +1290,20 @@ bidi.StopAndSaveDiscoveryLog
 * If the listener script could not be removed at the end of a previous recording, `StartDiscoveryLog` raises an error. Close the browser and start a new session with a new `BiDiCommandWrapper`.
 
 Call `StartDiscoveryLog` before `ExecuteNavigateAndGetStatus` to include the initial page load. The log then shows whether the page keeps loading data or rendering after the load event, which helps decide whether the first action after navigation needs an explicit signal.
+
+##### Recording popups and new tabs (v7.5)
+
+With `captureUserActions:=True`, actions in a popup or a new tab opened by the recorded page are recorded as well (`capturePopupActions`, default True). The listener script is registered for every new page, and the wrapper keeps the lines only from the recorded tab, its frames, and windows whose opener is already among them. A popup opened from another popup is therefore included, while the STOP tab and tabs opened from the address bar are not. A window joins the recording with a line like this:
+
+```text
+[5.71s] [USER-ACTION-SCOPE] status=added | ctx=D113A944... | via=originalOpener | opener=7F39C24A... | url=about:blank | source=contextCreated | at=5.47s
+```
+
+* **Which window:** `opener` is the context that opened the window. `[USER-ACTION]` lines from the popup carry its `ctx`, and since v7.5 `[NAV]` lines from any context other than the recorded tab's top page (its frames and popups) carry `ctx=other:<first 8 characters>`, as network lines already did. When replaying, open the popup with `ExecuteOpenNewContext` and pass the returned context ID to the actions inside it.
+* **Late listeners:** A popup written with `document.write`, or a same-origin popup that reuses its first blank page, gets its listeners about 0.1–0.3 s after the page's content loads, logged as `[USER-ACTION-SCOPE] status=ensured`. An action within that gap may be missed, so wait for the popup to settle before operating it. Like the reattachment above, this runs only inside `RecordEventsForSeconds`.
+* **Late scope:** An action that arrives before the wrapper knows which window it came from is held briefly and then logged with `scopeDeferred=true`. Its time stamp is the original one, so it can appear after later lines; order by time.
+* **Counts:** `[USER-ACTION-SCOPE-STATS]` at the end of the log counts the windows added (`scopeContexts`, `openedContexts`) and the actions discarded from unrelated tabs (`outOfScopeDropped`). Their content is not logged.
+* **`noopener` popups:** On Edge, a page opened with `rel="noopener"` had no `[RES]` line for its document in every test, and stays open at the end of the log. The log's `LEGEND` lists this as a known observation; it does not mean a wait was too short.
 
 ##### Recording downloads (v7.4)
 
