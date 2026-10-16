@@ -75,6 +75,7 @@ Use BiDiCommandWrapper.cls and BiDi_Sample.bas as references, and follow these r
 - For actions in a context listed by [USER-ACTION-SCOPE] status=added, open that popup with ExecuteOpenNewContext and operate it with the returned context ID
 - If the button that opens a popup is inside a frame, pass that frame's context ID as ownerContextId to ExecuteOpenNewContext
 - Do not wait for network idle on a click that closes its own popup
+- Record a Discovery Log for re-verification: call StartDiscoveryLog (without captureUserActions) before the first navigation, and save it with StopAndSaveDiscoveryLog ".\discovery_log_replay.txt" at the end, also when the run stops on an error. Put a constant at the top of the module to turn recording on or off
 - Use only APIs and arguments that can be verified in the supplied source code
 Text I typed: "Sapporo" in the origin field
 ```
@@ -113,7 +114,7 @@ If that still does not work, open the browser's DevTools (F12), show the intende
 
 ## (6) Re-run with recording and refine
 
-Run the module with recording enabled and give the new log to the AI. Have it check that the signals arrived (`[SPA-SIGNAL-HIT]`) and that no wait finished too early (`[SPA-CONSENSUS-SUSPECT]`), and ask it for fixes.
+Run the module with recording enabled and give the new log (`discovery_log_replay.txt`) to the AI. The manual recording, `discovery_log.txt`, is kept. Have it check that the signals arrived (`[SPA-SIGNAL-HIT]`) and that no wait finished too early (`[SPA-CONSENSUS-SUSPECT]`), and ask it for fixes.
 
 A successful wait does not mean the data is right. After important steps, also have the AI add checks of counts or text. Repeat until the workflow runs reliably.
 
