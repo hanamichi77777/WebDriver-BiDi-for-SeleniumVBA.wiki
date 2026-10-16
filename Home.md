@@ -50,8 +50,9 @@ Use `Main09` in the standard module `BiDi_Sample`. In the VBE, place the cursor 
 5. `discovery_log.txt` is saved in the same folder as the workbook.
 
 > **After typing last:** A text field reports its value when it loses focus. If the last input is missing from the log, press Tab before clicking STOP.
-> **Popups and new tabs (v7.5):** Actions in a popup or a new tab opened by the recorded page are recorded too. Wait for a popup to settle before operating it, as with any page.  
-> **Dialogs:** `alert`, `confirm`, and `prompt` dialogs may close by themselves while recording. In testing on Edge they closed as soon as they appeared; this depends on the browser and the WebDriver session's prompt setting.
+> **Popups and new tabs:** Actions in a popup or a new tab opened by the recorded page are recorded too. Wait for a popup to settle before operating it, as with any page.  
+> **Dialogs:** `alert`, `confirm`, and `prompt` dialogs may close by themselves while recording. In testing on Edge they closed as soon as they appeared; this depends on the browser and the WebDriver session's prompt setting.  
+> **Not recorded:** drag-and-drop drops, scrolling, hover, individual key presses (Enter, Tab, Esc), and typing inside rich-text (`contenteditable`) editors. Tell the AI about such steps yourself.
 
 ## (3) Give the log to an AI
 
@@ -106,6 +107,8 @@ The `href` in the log has been resolved to an absolute URL by the browser and st
 bidi.ExecuteClick "//li[@id='nav3']//a"
 ```
 
+If an element is found but the click has no effect, although the same click worked during the recording, the site may ignore JavaScript clicks. Recorded clicks are real mouse clicks, while `ExecuteClick` uses `element.click()` by default. Set `bidi.UseTrustedClick = True` before that click (see [ExecuteClick](#executeclickxpath-searchtimeoutms-waitnetworkidle--contextid)).
+
 If that still does not work, open the browser's DevTools (F12), show the intended element and two or three levels of its ancestors in the Elements panel, and give the AI a screenshot. The element to operate is often a parent of the visible text. If an attribute value is long or easy to misread, also paste that value or the element's outerHTML as text. Ask the AI to build the XPath from stable attributes and to make sure it matches the visible element, not a hidden duplicate.
 
 ## (6) Re-run with recording and refine
@@ -128,7 +131,7 @@ The log keeps button and label text, the text of chosen options, and the URL ent
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v7.5** API and runtime behavior. For the changes in each version, see [Release Notes](Release-Notes).
+This page reflects the **v7.6** API and runtime behavior. For the changes in each version, see [Release Notes](Release-Notes).
 
 ## 📐 Basic Rules
 
@@ -184,9 +187,9 @@ This page reflects the **v7.5** API and runtime behavior. For the changes in eac
 | | `UseTrustedClick` | `False` (default): clicks with JavaScript `element.click()`. `True`: clicks with a native pointer click (`isTrusted=true`) after checking that the target is topmost at its center, and falls back to `element.click()` when it is covered. Enable only for sites that reject JavaScript clicks. |
 | **AI Collaboration** | `StartDiscoveryLog` | Records browser communication, errors, DOM changes, and SPA signal activity in detail. Outputs "AI-Ready" logs that LLMs such as Gemini or ChatGPT can use to diagnose causes and propose suitable wait conditions. |
 | | `StopAndSaveDiscoveryLog` | Drains queued events, stops Discovery Log recording, and saves the result as a UTF-8 file without a BOM. The specified output file is overwritten if it already exists. |
-| | `OpenDiscoveryStopTab` | Opens a **STOP RECORDING** button in a tab separate from the recorded page, to end a manual recording (v7.3). |
-| | `CloseDiscoveryStopTab` | Closes the STOP tab opened by `OpenDiscoveryStopTab` (v7.3). |
-| | `DiscoveryStopRequested` | `True` when the last recording was ended from the STOP tab, by the button or by closing the tab (v7.3). |
+| | `OpenDiscoveryStopTab` | Opens a **STOP RECORDING** button in a tab separate from the recorded page, to end a manual recording. |
+| | `CloseDiscoveryStopTab` | Closes the STOP tab opened by `OpenDiscoveryStopTab`. |
+| | `DiscoveryStopRequested` | `True` when the last recording was ended from the STOP tab, by the button or by closing the tab. |
 
 ---
 
@@ -221,7 +224,7 @@ End If
 
 > The post-navigation synchronization is the same SPA-idle wait used after actions, so it consumes a signal armed with `ArmNetworkSignal` before the call (see [Arming before navigation](#arming-before-navigation)). A post-navigation wait that ends in TIMEOUT does not raise an error; the method still returns the HTTP status. Check the Discovery Log (`[SPA-WAIT-END]`) when the wait result matters.
 
-> While a Discovery Log is recording, this method writes `[NAV-TARGET] url=<targetUrl>` before navigating (v7.1). The URL is logged exactly as given, query values and fragment included, so code generated from the log can open the same page. The line is not redacted; review it before sharing the log.
+> While a Discovery Log is recording, this method writes `[NAV-TARGET] url=<targetUrl>` before navigating. The URL is logged exactly as given, query values and fragment included, so code generated from the log can open the same page. The line is not redacted; review it before sharing the log.
 
 > This method returns the real correlated main-document HTTP status. It does not synthesize `"200"` / `"500"` results: protocol or navigation failures are raised as errors, while an actual HTTP error response such as `404` is returned as its real status.
 
@@ -267,17 +270,17 @@ bidi.ExecuteClick "//button[@id='submit-order']"
 bidi.ExecuteClick "//button[@id='submit-order']", searchShadow:=True
 ```
 
-**How the click is delivered (v6.9).** By default the wrapper clicks the element itself with JavaScript `element.click()`. With `bidi.UseTrustedClick = True`, it checks that the element is topmost at its center and sends a native pointer click (`pointerdown`, `mousedown`, `click`, all `isTrusted=true`), as a person would. If another element covers the target, such as a suggestion list or a banner, it clicks the element itself with `element.click()` instead and records the reason in the Discovery Log as `[TRUSTED-HITTEST]`. The setting applies to `ExecuteClick` and the dropdown clicks of `ExecuteSelectValue`. `ExecuteRegisterAutoClicker` always clicks with JavaScript.
+**How the click is delivered.** By default the wrapper clicks the element itself with JavaScript `element.click()`. With `bidi.UseTrustedClick = True`, it checks that the element is topmost at its center and sends a native pointer click (`pointerdown`, `mousedown`, `click`, all `isTrusted=true`), as a person would. If another element covers the target, such as a suggestion list or a banner, it clicks the element itself with `element.click()` instead and records the reason in the Discovery Log as `[TRUSTED-HITTEST]`. The setting applies to `ExecuteClick` and the dropdown clicks of `ExecuteSelectValue`. `ExecuteRegisterAutoClicker` always clicks with JavaScript.
 
-Use native pointer clicks only for sites that ignore JavaScript clicks, for example a control that reacts to `pointerdown`/`mousedown` or rejects untrusted events. They can also break a site: on Google Flights they made the search results fail. Whether a site breaks cannot be detected in advance; run the scenario with `True` and `False` and compare the results and the Discovery Log.
+Use native pointer clicks only for sites that ignore JavaScript clicks, for example a control that reacts to `pointerdown`/`mousedown` or rejects untrusted events. The *Click* page of UI Testing Playground is one: its button changes color only with `UseTrustedClick = True`. Clicks in a manual recording are always real mouse clicks, so a click that worked while recording but does nothing on replay points to this setting. They can also break a site: on Google Flights they made the search results fail. Whether a site breaks cannot be detected in advance; run the scenario with `True` and `False` and compare the results and the Discovery Log.
 
 ```VBA
-' Native pointer clicks (the default in v6.6–v6.8)
+' Native pointer clicks (opt-in)
 bidi.UseTrustedClick = True
 bidi.ExecuteClick "//button[@aria-label='Search']"
 ```
 
-**When the XPath matches several elements (v6.5).** Modern sites often keep hidden copies of dialogs and menus, so a simple XPath can match an invisible element first. Actions use the first visible match, so the XPath does not need positional indexes or `aria-hidden` filters.
+**When the XPath matches several elements.** Modern sites often keep hidden copies of dialogs and menus, so a simple XPath can match an invisible element first. Actions use the first visible match, so the XPath does not need positional indexes or `aria-hidden` filters.
 
 ```VBA
 ' Matches a hidden 0x0 "Done" button and the visible one; the visible one is clicked
@@ -290,7 +293,7 @@ Inputs text while protecting against stale or replaced input targets. The defaul
 
 If `useNativeKeys:=True`, the method uses WebDriver BiDi `input.performActions` for native key input. If `useKeyEvents:=False`, it uses the historical JavaScript `execCommand`/fallback input path. `useNativeKeys` takes precedence when both options are specified.
 
-Before typing, the default and `useKeyEvents:=False` paths wait until the focused element is a text field: a `<textarea>`, or an `<input>` whose type is `text`, `search`, `url`, or `tel` or that has no type (v7.1; earlier versions accepted only `text` and no type). On other input types the wait runs to its 3-second limit, and `useKeyEvents:=False` then falls back to the default path, which the Discovery Log records as `[INPUT-BULK-FALLBACK]`.
+Before typing, the default and `useKeyEvents:=False` paths wait until the focused element is a text field: a `<textarea>`, or an `<input>` whose type is `text`, `search`, `url`, or `tel` or that has no type. On other input types the wait runs to its 3-second limit, and `useKeyEvents:=False` then falls back to the default path, which the Discovery Log records as `[INPUT-BULK-FALLBACK]`.
 
 `selectAllFirst:=True` (Default: False) prepends a native `Ctrl+A` chord before the requested keys, so the existing value is replaced by a real keyboard gesture. It applies only together with `useNativeKeys:=True`; the other input paths ignore it.
 
@@ -583,7 +586,7 @@ A same-filename collision is treated as structural because multiple browser tran
 
 Perform a separate filesystem check when business logic requires those guarantees.
 
-The returned `filePath` is the full path. In the Discovery Log, `[DOWNLOAD-END]` and `[DOWNLOAD-BATCH-END-MATCHED]` show only the file name (v7.4), so a log can be shared without revealing local folders.
+The returned `filePath` is the full path. In the Discovery Log, `[DOWNLOAD-END]` and `[DOWNLOAD-BATCH-END-MATCHED]` show only the file name, so a log can be shared without revealing local folders.
 
 #### SetDownloadFolder(folderPath)
 
@@ -726,7 +729,7 @@ This method is useful for diagnostics, saving a structural snapshot, and examini
 
 ### 5. Special/Hierarchical Operation (Shadow DOM, iframe & popup/window)
 
-#### Shadow DOM Support (v6.4)
+#### Shadow DOM Support
 
 Shadow DOM is not handled by separate methods. Add **`searchShadow:=True`** to the ordinary method, and the same XPath is evaluated in the document and in every nested ShadowRoot, so you do not need to know how deeply the target is encapsulated. Operation, timeout, synchronization, context, and result semantics are exactly those of the ordinary method; only **element resolution** changes.
 
@@ -783,7 +786,7 @@ Capture transactions (`ExecuteDownloads`, `ExecuteOpenNewContext`, `ExecuteSetFi
 ##### Rules and known limits
 
 * **One location path starting with `/`:** Expressions starting with `(` (for example `(//button)[2]`) and top-level unions (`|`) are rejected before the search starts. XPath syntax errors also fail immediately rather than being retried until the timeout. A CSS selector passed by mistake is rejected by the same check. These rules apply only with `searchShadow:=True`; without it, any XPath accepted by the browser can be used.
-* **Search order:** Each root is searched before the roots nested inside it. Readers use the first match in this order; actions use the first visible match in this order (v6.5), checked only at the last step of an array. When the same XPath matches in several roots, use an array to restrict the search to the intended host.
+* **Search order:** Each root is searched before the roots nested inside it. Readers use the first match in this order; actions use the first visible match in this order, checked only at the last step of an array. When the same XPath matches in several roots, use an array to restrict the search to the intended host.
 * **One tree per evaluation:** Each XPath is evaluated within a single tree. `ancestor::` stops at the ShadowRoot boundary, and string values (`.` and `text()`) do not include text assigned to the element through `<slot>`. When a label is slotted from the light DOM, match it on the host side instead.
 * **Element nodes only:** An XPath that selects a text node (for example `//button/text()`) is reported as not found.
 * **iframes are separate:** The search does not enter iframes. Obtain the frame's `contextId` with `GetIframeContextIdByUrl` and pass it together with `searchShadow:=True`.
@@ -871,7 +874,7 @@ The operation is intentionally transaction-like:
 5. Accepts a newly created top-level context when it can be correlated with the owner.
 6. Returns the captured context metadata without automatically changing the wrapper's pinned main context.
 
-When `originalOpener` is present in the BiDi event, it must be the armed owner context or, since v7.5, another frame in the owner's tab. The second case covers pages where a button in one frame opens the window through a script in a sibling frame (seen on the Japan Customs trade statistics search). The result's `openerScope` tells which case matched. A context opened by another tab is ignored. When `originalOpener` is unavailable, the wrapper falls back to a baseline-difference strategy and accepts only a top-level context that did not exist before the trigger.
+When `originalOpener` is present in the BiDi event, it must be the armed owner context or another frame in the owner's tab. The second case covers pages where a button in one frame opens the window through a script in a sibling frame (seen on the Japan Customs trade statistics search). The result's `openerScope` tells which case matched. A context opened by another tab is ignored. When `originalOpener` is unavailable, the wrapper falls back to a baseline-difference strategy and accepts only a top-level context that did not exist before the trigger.
 
 ```VBA
 Dim opened As Dictionary
@@ -888,7 +891,7 @@ Debug.Print "Context: " & newContextId
 Debug.Print "Kind: " & CStr(opened("kind"))
 Debug.Print "Correlation: " & CStr(opened("correlation"))
 Debug.Print "Original opener: " & CStr(opened("originalOpener"))
-Debug.Print "Opener scope: " & CStr(opened("openerScope"))   ' v7.5
+Debug.Print "Opener scope: " & CStr(opened("openerScope"))
 ```
 
 * **triggerXPath** (String): XPath of the element that opens the new tab or window.
@@ -909,7 +912,7 @@ The returned `Dictionary` contains:
 | `correlation` | Correlation mode: `originalOpener` or `baseline-diff`. |
 | `candidateCount` | Number of matching new top-level candidates observed for the single trigger. |
 | `foreignIgnored` | Number of new contexts ignored because their opener was neither the owner nor another frame in the owner's tab. |
-| `openerScope` | `owner` when the opener is the owner context, `same-tab` when it is another frame in the owner's tab, empty when `originalOpener` was not used (v7.5). |
+| `openerScope` | `owner` when the opener is the owner context, `same-tab` when it is another frame in the owner's tab, empty when `originalOpener` was not used. |
 | `kind` | `tab`, `window`, or `unknown`. When both client-window IDs are available, equal IDs mean `tab`; different IDs mean `window`. |
 
 The method follows an **exactly-one-trigger / exactly-one-new-context** contract. It does not replay the trigger after an ambiguous failure. If multiple matching top-level contexts appear, lifecycle events are lost after the arm boundary, or the captured context is destroyed before capture completes, the wrapper raises an error instead of guessing which context should be returned.
@@ -1234,8 +1237,8 @@ The Discovery Log records network responses, DOM changes, suppressed background 
 * Which resources may be safely blocked
 * Whether the current wait thresholds are appropriate
 * Which element an action chose when its XPath matched several (`[LOCATE-PREFER-VISIBLE]`), and why a trusted click fell back (`[TRUSTED-HITTEST]`)
-* Which URL the run started from (`[NAV-TARGET]`, v7.1), and whether a delay was spent on context recovery (`[RECOVERY]`, v7.1)
-* Which actions started a file download, and whether the browser reported it complete (`[DOWNLOAD-WILL-BEGIN]` / `[DOWNLOAD-END]`, v7.4)
+* Which URL the run started from (`[NAV-TARGET]`), and whether a delay was spent on context recovery (`[RECOVERY]`)
+* Which actions started a file download, and whether the browser reported it complete (`[DOWNLOAD-WILL-BEGIN]` / `[DOWNLOAD-END]`)
 
 The log does not record the text typed into fields. When giving a log to an AI, also tell it what you typed; the log's analysis request tells the AI to ask for values it cannot find.
 
@@ -1249,10 +1252,10 @@ bidi.StartDiscoveryLog excludeImagesAndCss:=True
 Recording continues until `StopAndSaveDiscoveryLog` is called.
 
 * **excludeImagesAndCss** (Boolean): Leave common image/CSS entries out of the log (Default: True). It filters log entries only and does not block the resources.
-* **captureUserActions** (Boolean): Record the elements operated by hand (Default: False, v7.2). See below.
-* **capturePopupActions** (Boolean): Also record actions in popups and new tabs opened from the recorded page (Default: True, v7.5). It takes effect only with `captureUserActions:=True`; pass `False` to record the recorded tab and its frames only. See [Recording popups and new tabs](#recording-popups-and-new-tabs-v75).
+* **captureUserActions** (Boolean): Record the elements operated by hand (Default: False). See below.
+* **capturePopupActions** (Boolean): Also record actions in popups and new tabs opened from the recorded page (Default: True). It takes effect only with `captureUserActions:=True`; pass `False` to record the recorded tab and its frames only. See [Recording popups and new tabs](#recording-popups-and-new-tabs).
 
-##### Recording the elements you operate (v7.2)
+##### Recording the elements you operate
 
 With `captureUserActions:=True`, the wrapper installs a small listener script in the page and in every frame under it, before the page loads. Each `pointerdown`, `click`, `focusin`, and `change` you make is written to the log as a `[USER-ACTION]` line:
 
@@ -1265,6 +1268,8 @@ A line describes the element and its context:
 * The element's tag and locator attributes: `id`, `role`, `name`, `type`, `placeholder`, `title`, `for`, and `aria-*`. Of the `data-*` attributes, only `data-testid`, `data-test`, `data-qa`, `data-cy`, and a date-shaped `data-iso` keep their values; others keep only their names. Other attributes, such as `class`, keep only their names.
 * The clickable ancestor, nearby ancestors, child labels, and the Shadow DOM host, when present.
 * For a `<select>` change, the visible text of the chosen option (`selectedText`).
+* For an element without an `id` among same-tag siblings, its position (`sibling=2/3`, counted as in the XPath `parent/button[2]`). The position is the one at the moment of the action; prefer text or attributes when they are distinctive.
+* In `text=`, a non-breaking space in the page text appears as `\u00a0`. XPath `normalize-space()` does not treat it as a space; build the text with `ChrW(160)` in VBA, or match the words around it with `contains()`.
 * The frame: `ctx` is the browsing context, `frameUrl` is the page's current location, and `ctxUrl` is the URL the frame was loaded from (`(pending)` until known). URLs keep only the host and path; the query and fragment are dropped.
 
 Typed text is never recorded: a text field shows only `valueLen=` (its length). Button-type `INPUT` elements keep their displayed label. Tell the AI the text you typed.
@@ -1272,7 +1277,7 @@ Typed text is never recorded: a text field shows only `valueLen=` (its length). 
 ```VBA
 bidi.StartDiscoveryLog excludeImagesAndCss:=True, captureUserActions:=True
 bidi.ExecuteNavigateAndGetStatus url
-bidi.OpenDiscoveryStopTab               ' v7.3: separate STOP tab
+bidi.OpenDiscoveryStopTab               ' separate STOP tab
 bidi.RecordEventsForSeconds 300         ' Operate by hand; STOP or closing the tab ends it early
 bidi.CloseDiscoveryStopTab
 bidi.StopAndSaveDiscoveryLog
@@ -1281,11 +1286,14 @@ bidi.StopAndSaveDiscoveryLog
 `Main09` in `BiDi_Sample` does this. Keep in mind:
 
 * A text field reports `change` when it loses focus. Switching to the STOP tab was enough in testing on Edge; if the last input is missing from the log, press Tab before clicking STOP.
-* Since v7.5 actions in popups and new tabs opened from the recorded page are recorded too; see [Recording popups and new tabs](#recording-popups-and-new-tabs-v75).
+* Actions in popups and new tabs opened from the recorded page are recorded too; see [Recording popups and new tabs](#recording-popups-and-new-tabs).
 * `alert`, `confirm`, and `prompt` dialogs may close by themselves while recording. In testing on Edge they closed as soon as they appeared. This depends on the browser and the WebDriver session's prompt setting; the recorder does not handle dialogs itself.
-* `event=focusin` means only that an element gained focus. It also appears when focus returns to the opener after a popup closes, or after a Tab key press. Do not replay it alone as a click or key press (v7.5).
-* `actionable=(none)` means no button, link, form control, or ARIA widget was found on the event path, for example a click on the page background. Such a line describes only the element itself, with `targetText=` when its visible text is a short label (v7.5).
-* Since v7.4 the start and end of a download are recorded too; see [Recording downloads](#recording-downloads-v74). Edge may also log `[NAV]` lines for `downloads-hub/` from its own download panel; these are not page navigations.
+* `event=focusin` means only that an element gained focus. It also appears after a Tab key press, when focus returns to the opener after a popup closes, and whenever the browser window or tab regains focus (then on the element that last had focus). Do not replay it alone as a click or key press.
+* `actionable=(none)` means no button, link, form control, label with a control, or ARIA widget was found on the event path, for example a click on the page background. Such a line describes only the element itself, with `targetText=` when its visible text is a short label.
+* The start and end of a download are recorded too; see [Recording downloads](#recording-downloads). Edge may also log `[NAV]` lines for `downloads-hub/` from its own download panel; these are not page navigations.
+* A page shown again with the browser's Back button is not loaded anew, so it has no `[NAV]` lines; the log marks it with `[USER-ACTION-RESTORED]`. Replay that step with `ExecuteTraverseHistory -1`. The browser then re-sends that page's earlier actions; each is logged once and counted as `replayDropped` in `[USER-ACTION-STATS]`.
+* Not recorded: drag-and-drop drops, scrolling, hover, individual key presses (Enter, Tab, Esc, arrows), and typing inside rich-text (`contenteditable`) editors. A `pointerdown` with no `[USER-ACTION-CONFIRM]` can be a drag, a scrollbar, or a text selection; do not replay it as a click.
+* DOM sampling (`[SPA-ACT]`) pauses while the recorded tab navigates to another page, so a slow server does not delay the action and network lines. `navPollPauses` in `[RECORDER-QUEUE-STATS]` counts the pauses.
 * URLs in a line (`href`, `src`, `frameUrl`) are resolved to absolute form and stripped of their query. They are not the page's literal attributes, so do not match them exactly with `@href='...'`; a relative `href` on the page will not match. Use an ancestor `id`, the visible text, or a distinctive part of the path instead.
 * A click that the page performs itself with `element.click()` is recorded in the same form as a click you made. If one click of yours makes the page click other elements, the log shows all of them; tell the AI which clicks were yours.
 * Some sites rewrite a frame in place with `document.open()`, which removes the listeners. `RecordEventsForSeconds` reattaches them about 0.3–0.5 s later and logs `[USER-ACTION-REHOOK]`. An action within that gap may be missed. The reattachment runs only inside `RecordEventsForSeconds`.
@@ -1295,7 +1303,7 @@ bidi.StopAndSaveDiscoveryLog
 
 Call `StartDiscoveryLog` before `ExecuteNavigateAndGetStatus` to include the initial page load. The log then shows whether the page keeps loading data or rendering after the load event, which helps decide whether the first action after navigation needs an explicit signal.
 
-##### Recording popups and new tabs (v7.5)
+##### Recording popups and new tabs
 
 With `captureUserActions:=True`, actions in a popup or a new tab opened by the recorded page are recorded as well (`capturePopupActions`, default True). The listener script is registered for every new page, and the wrapper keeps the lines only from the recorded tab, its frames, and windows whose opener is already among them. A popup opened from another popup is therefore included, while the STOP tab and tabs opened from the address bar are not. A window joins the recording with a line like this:
 
@@ -1303,13 +1311,13 @@ With `captureUserActions:=True`, actions in a popup or a new tab opened by the r
 [5.71s] [USER-ACTION-SCOPE] status=added | ctx=D113A944... | via=originalOpener | opener=7F39C24A... | url=about:blank | source=contextCreated | at=5.47s
 ```
 
-* **Which window:** `opener` is the context that opened the window. `[USER-ACTION]` lines from the popup carry its `ctx`, and since v7.5 `[NAV]` lines from any context other than the recorded tab's top page (its frames and popups) carry `ctx=other:<first 8 characters>`, as network lines already did. When replaying, open the popup with `ExecuteOpenNewContext` and pass the returned context ID to the actions inside it.
+* **Which window:** `opener` is the context that opened the window. `[USER-ACTION]` lines from the popup carry its `ctx`, and `[NAV]` lines from any context other than the recorded tab's top page (its frames and popups) carry `ctx=other:<first 8 characters>`, as network lines already did. When replaying, open the popup with `ExecuteOpenNewContext` and pass the returned context ID to the actions inside it.
 * **Late listeners:** A popup written with `document.write`, or a same-origin popup that reuses its first blank page, gets its listeners about 0.1–0.3 s after the page's content loads, logged as `[USER-ACTION-SCOPE] status=ensured`. An action within that gap may be missed, so wait for the popup to settle before operating it. Like the reattachment above, this runs only inside `RecordEventsForSeconds`.
 * **Late scope:** An action that arrives before the wrapper knows which window it came from is held briefly and then logged with `scopeDeferred=true`. Its time stamp is the original one, so it can appear after later lines; order by time.
 * **Counts:** `[USER-ACTION-SCOPE-STATS]` at the end of the log counts the windows added (`scopeContexts`, `openedContexts`) and the actions discarded from unrelated tabs (`outOfScopeDropped`). Their content is not logged.
 * **`noopener` popups:** On Edge, a page opened with `rel="noopener"` had no `[RES]` line for its document in every test, and stays open at the end of the log. The log's `LEGEND` lists this as a known observation; it does not mean a wait was too short.
 
-##### Recording downloads (v7.4)
+##### Recording downloads
 
 `StartDiscoveryLog` subscribes to the browser's download events, so a download is written to the timeline whether you started it by hand or `ExecuteDownloads` started it:
 
@@ -1326,7 +1334,7 @@ With `captureUserActions:=True`, actions in a popup or a new tab opened by the r
 
 #### OpenDiscoveryStopTab
 
-Opens a separate tab titled *BiDi Recorder - Stop* with a **STOP RECORDING** button, then brings the recorded tab back to the front (v7.3). Returns the new tab's browsing-context ID. Call it after `StartDiscoveryLog` and the first navigation, and before `RecordEventsForSeconds`.
+Opens a separate tab titled *BiDi Recorder - Stop* with a **STOP RECORDING** button, then brings the recorded tab back to the front. Returns the new tab's browsing-context ID. Call it after `StartDiscoveryLog` and the first navigation, and before `RecordEventsForSeconds`.
 
 While `RecordEventsForSeconds` runs, it returns early when:
 
@@ -1341,11 +1349,11 @@ Only one STOP tab can be open at a time. `StartDiscoveryLog` raises an error whi
 
 #### CloseDiscoveryStopTab
 
-Closes the STOP tab opened by `OpenDiscoveryStopTab` (v7.3). If the user already closed it, nothing is sent. It does not stop the recording; call it before `StopAndSaveDiscoveryLog`. Calling it when no STOP tab is open does nothing.
+Closes the STOP tab opened by `OpenDiscoveryStopTab`. If the user already closed it, nothing is sent. It does not stop the recording; call it before `StopAndSaveDiscoveryLog`. Calling it when no STOP tab is open does nothing.
 
 #### DiscoveryStopRequested
 
-`True` when the last recording was ended from the STOP tab, by the button or by closing the tab (v7.3). `False` when it ran to its time limit.
+`True` when the last recording was ended from the STOP tab, by the button or by closing the tab. `False` when it ran to its time limit.
 
 ```VBA
 bidi.RecordEventsForSeconds 300
@@ -1360,9 +1368,9 @@ Stops Discovery Log recording and saves the captured timeline to the specified f
 
 The log is saved as UTF-8 without a byte-order mark (BOM) and includes the analysis request, configuration details, signal diagnostics, suppressed-noise summary, and the recorded timeline.
 
-Near the end of the log, the `[RECORDER-QUEUE-STATS]` line shows whether the Recorder kept up with the browser. If `asyncLossSinceStart` is not 0, some events were lost; since v6.8 the part lost because a single message exceeded the 5 MiB receive limit is shown in parentheses, for example `asyncLossSinceStart=2 (transportOversize=2)`. Such messages are usually image requests whose URL is a huge `data:` URI, and this loss is expected.
+Near the end of the log, the `[RECORDER-QUEUE-STATS]` line shows whether the Recorder kept up with the browser. If `asyncLossSinceStart` is not 0, some events were lost; the part lost because a single message exceeded the 5 MiB receive limit is shown in parentheses, for example `asyncLossSinceStart=2 (transportOversize=2)`. Such messages are usually image requests whose URL is a huge `data:` URI, and this loss is expected.
 
-With `captureUserActions`, the method first removes the recorder's listeners from every frame. Since v7.4 each frame gets at most 2 seconds to answer (v7.3: 30 seconds). A frame that does not answer, typically an embedded social-media button, is named in a `[USER-ACTION-CLEANUP-WARN] ctx=...` line and the save continues; the listeners left there do nothing after the recording ends.
+With `captureUserActions`, the method first removes the recorder's listeners from every frame. Each frame gets at most 2 seconds to answer. A frame that does not answer, typically an embedded social-media button, is named in a `[USER-ACTION-CLEANUP-WARN] ctx=...` line and the save continues; the listeners left there do nothing after the recording ends.
 
 ```VBA
 ' Stop recording and save the AI-ready log
