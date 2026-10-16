@@ -68,13 +68,17 @@ Create a new standalone standard module (.bas) that replays the actions recorded
 Use BiDiCommandWrapper.cls and BiDi_Sample.bas as references, and follow these rules:
 - Number each action you infer from the log and describe it in a comment (for example: ' [3] Type the origin and pick a suggestion)
 - Immediately before each action whose completion matters, arm the completion signal identified in the log
-- Build each XPath from that action's [USER-ACTION] line, using id, aria-label, role, name, placeholder, data-testid, or a label's text. Mark uncertain XPaths in a comment
+- Build each XPath from that action's [USER-ACTION] line, using id, aria-label, role, name, placeholder, data-testid, or a label's text. Mark uncertain XPaths in a comment. If an action has no [USER-ACTION] line, use DOM paths in the log as clues
 - Do not match href or src from a [USER-ACTION] line exactly (use an ancestor id, the visible text, or a distinctive part of the path)
 - For each click followed by [DOWNLOAD-WILL-BEGIN], use ExecuteDownloads instead of ExecuteClick
 - For actions in a context listed by [USER-ACTION-SCOPE] status=added, open that popup with ExecuteOpenNewContext and operate it with the returned context ID
+- If the button that opens a popup is inside a frame, pass that frame's context ID as ownerContextId to ExecuteOpenNewContext
+- Do not wait for network idle on a click that closes its own popup
 - Use only APIs and arguments that can be verified in the supplied source code
 Text I typed: "Sapporo" in the origin field
 ```
+
+`discovery_log.txt` contains its own ANALYSIS REQUEST, which asks the AI to review noise filtering (IGNORE / BLOCK), wait times, and early STABLE results, so the request above does not need to repeat them.
 
 The log records only the length of typed text, so tell the AI what you typed in the request. When a value is missing from the log, the AI asks you for it; answer its questions.
 
@@ -102,7 +106,7 @@ The `href` in the log has been resolved to an absolute URL by the browser and st
 bidi.ExecuteClick "//li[@id='nav3']//a"
 ```
 
-If that still does not work, open the browser's DevTools (F12), show the intended element and two or three levels of its ancestors in the Elements panel, and give the AI a screenshot. The element to operate is often a parent of the visible text. If an attribute value is long or easy to misread, also paste that value or the element's outerHTML as text.
+If that still does not work, open the browser's DevTools (F12), show the intended element and two or three levels of its ancestors in the Elements panel, and give the AI a screenshot. The element to operate is often a parent of the visible text. If an attribute value is long or easy to misread, also paste that value or the element's outerHTML as text. Ask the AI to build the XPath from stable attributes and to make sure it matches the visible element, not a hidden duplicate.
 
 ## (6) Re-run with recording and refine
 
@@ -1402,7 +1406,7 @@ driver.OpenBrowser caps
 
 In the `BiDiCommandWrapper` class, we adopt a strategy of "delegating to JavaScript" via `script.callFunction` rather than firing repetitive, native BiDi commands.
 
-This approach compensates for VBA’s single-threaded nature and minimizes communication overhead. Below are the three primary advantages of offloading processing to JavaScript.
+This approach compensates for VBA's single-threaded nature and minimizes communication overhead. Below are the three primary advantages of offloading processing to JavaScript.
 
 ### 1. Drastic Reduction in Round-trips (Preventing VBA Freezes)
 
@@ -1434,7 +1438,7 @@ The current WebDriver BiDi specification is still evolving and lacks high-level 
 
 Advanced monitoring—such as using `MutationObserver` to track DOM changes or hooking into `fetch`/XHR to monitor traffic—can only be performed by JavaScript within the browser context.
 
-We utilize BiDi primarily as a "high-speed tunnel" to inject JavaScript, allowing the browser’s native capabilities to handle the complex logic.
+We utilize BiDi primarily as a "high-speed tunnel" to inject JavaScript, allowing the browser's native capabilities to handle the complex logic.
 
 ### Summary
 
