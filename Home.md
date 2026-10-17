@@ -51,7 +51,7 @@ Use `Main09` in the standard module `BiDi_Sample`. In the VBE, place the cursor 
 
 > **After typing last:** A text field reports its value when it loses focus. If the last input is missing from the log, press Tab before clicking STOP.
 > **Popups and new tabs:** Actions in a popup or a new tab opened by the recorded page are recorded too. Wait for a popup to settle before operating it, as with any page.  
-> **Dialogs:** `alert`, `confirm`, and `prompt` dialogs may close by themselves while recording. In testing on Edge they closed as soon as they appeared; this depends on the browser and the WebDriver session's prompt setting.  
+> **Dialogs:** `alert`, `confirm`, and `prompt` dialogs stay open until you answer them (`Main09` creates the session with `svbaIgnore`). The log records the dialog type and whether you chose OK or Cancel; for `prompt` it keeps only the length of what you typed, so tell the AI the text.  
 > **Not recorded:** drag-and-drop drops, scrolling, hover, individual key presses (Enter, Tab, Esc), and typing inside rich-text (`contenteditable`) editors. Tell the AI about such steps yourself.
 
 ## (3) Give the log to an AI
@@ -110,6 +110,8 @@ bidi.ExecuteClick "//li[@id='nav3']//a"
 
 If an element is found but the click has no effect, although the same click worked during the recording, the site may ignore JavaScript clicks. Recorded clicks are real mouse clicks, while `ExecuteClick` uses `element.click()` by default. Set `bidi.UseTrustedClick = True` before that click (see [ExecuteClick](#executeclickxpath-searchtimeoutms-waitnetworkidle--contextid)).
 
+If a click stops for about 30 seconds and then fails with Err 604 while a JavaScript dialog stays open, the dialog's answer was not set. Check that the session is created with `caps.SetUnhandledPromptBehavior svbaIgnore` and that `bidi.ArmUserPromptAnswer` comes right before that click (see *JS dialogs* in section 2 of the API details).
+
 If that still does not work, open the browser's DevTools (F12), show the intended element and two or three levels of its ancestors in the Elements panel, and give the AI a screenshot. The element to operate is often a parent of the visible text. If an attribute value is long or easy to misread, also paste that value or the element's outerHTML as text. Ask the AI to build the XPath from stable attributes and to make sure it matches the visible element, not a hidden duplicate.
 
 ## (6) Re-run with recording and refine
@@ -132,7 +134,7 @@ The log keeps button and label text, the text of chosen options, and the URL ent
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v7.6** API and runtime behavior. For the changes in each version, see [Release Notes](Release-Notes).
+This page reflects the **v7.7** API and runtime behavior. For the changes in each version, see [Release Notes](Release-Notes).
 
 ## 📐 Basic Rules
 
@@ -159,6 +161,11 @@ This page reflects the **v7.6** API and runtime behavior. For the changes in eac
 | | `ExecuteSelectValue` | Operates both standard `<select>` elements and custom dropdowns exposing visible `role="option"` items. Standard selects support Value or display-text selection; custom options are resolved strictly by visible text. |
 | | `ExecuteSetFileSelectionViaDialog` | Handles file-selection flows where clicking a visible trigger opens a native file chooser and the underlying `input[type=file]` may be short-lived. It captures `input.fileDialogOpened`, applies the selected file(s) with BiDi `input.setFiles`, and then performs SPA synchronization. A completion signal is strongly recommended once site-specific completion evidence is known; without one, the operation can run in ungated discovery mode so the Discovery Log can reveal suitable completion evidence. |
 | | `ExecuteRegisterAutoClicker` | Uses WebDriver BiDi `script.addPreloadScript` to station a "silent observer" inside the browser. It clicks elements as soon as they appear without waiting for VBA communication. This is useful for high-speed SPA redirects or transient pop-ups, including pop-ups built inside Shadow DOM (`searchShadow:=True`). |
+| **JS Dialogs** | `ArmUserPromptAnswer` | Sets the answer to the next `alert`, `confirm`, or `prompt` dialog (OK or Cancel, and the text for `prompt`) **before** the action that opens it. The session must be created with `svbaIgnore`. |
+| | `WaitUserPromptAnswer` | Waits until the browser has accepted the armed answer and returns `True` when it has. |
+| | `DisarmUserPromptAnswer` | Removes an armed answer that no dialog used. Call it after every armed action, also on the error path. |
+| | `UserPromptAnswerState` / `UserPromptAnswerStatus` | The outcome of the last armed answer, as one word or as a detailed line for diagnostics. |
+| | `ExecuteHandleUserPrompt` | Answers a dialog that is already open while no action is waiting on it. |
 | **Download** | `ExecuteDownloads` | Executes one or more download triggers through a unified batch API. Each accepted `browsingContext.downloadWillBegin` is correlated with its matching `browsingContext.downloadEnd`; single and multiple downloads use the same result structure, and ambiguous trigger outcomes are not replayed. |
 | | `SetDownloadFolder` | Sets a global download destination for the current browser session through `browser.setDownloadBehavior`. The destination folder must already exist. |
 | | `SetDownloadDenied` | Denies browser downloads through `browser.setDownloadBehavior`. A denied transaction remains observable through `ExecuteDownloads` with transaction status `canceled`; the enclosing batch reports `failed` when any accepted transaction is canceled. |
@@ -414,6 +421,52 @@ bidi.ExecuteRegisterAutoClicker "//button[normalize-space()='Accept']", searchSh
 ```
 
 A Shadow registration is a separate registration from a normal one, even for the same XPath. Pass the same `searchShadow` value to `ExecuteUnregisterAutoClicker` and `GetAutoClickerScriptId`.
+
+#### JS dialogs: ArmUserPromptAnswer(accept, [userText], [contextId])
+
+A click that opens `alert`, `confirm`, or `prompt` does not return while the dialog is open, so an answer cannot be sent after the click. Set the answer first; the wrapper answers the dialog as soon as it opens, from inside the click's wait.
+
+The session must be created with `unhandledPromptBehavior` set to ignore. With the default setting, the browser closes the dialog itself (as Cancel) before VBA can answer it.
+
+```VBA
+Set caps = driver.CreateCapabilities
+caps.SetUnhandledPromptBehavior svbaIgnore      ' before OpenBrowser
+caps.EnableBiDiMode
+driver.OpenBrowser caps
+' ...
+bidi.ArmUserPromptAnswer True                  ' OK (False = Cancel)
+bidi.ExecuteClick "//button[@id='delete']"
+If Not bidi.WaitUserPromptAnswer() Then Debug.Print bidi.UserPromptAnswerStatus
+bidi.DisarmUserPromptAnswer                    ' also on the error path
+
+bidi.ArmUserPromptAnswer True, "abc"           ' prompt(): enter abc and click OK
+bidi.ExecuteClick "//button[@id='rename']"
+If Not bidi.WaitUserPromptAnswer() Then Debug.Print bidi.UserPromptAnswerStatus
+bidi.DisarmUserPromptAnswer
+```
+
+* **accept** (Boolean): `True` = OK, `False` = Cancel.
+* **userText** (String, optional): Text to enter in a `prompt` dialog. It is sent only to `prompt` and is cleared from memory once sent.
+* **contextId** (String, optional): The tab whose dialog is answered (default: the current target tab). Dialogs from the frames that tab has when you arm are answered too. A dialog in another tab is left alone, and the arm stays.
+
+One arm answers one dialog. It stays until a dialog uses it or `DisarmUserPromptAnswer` is called, so a dialog that the page opens a moment after the click (for example from a timer) is still answered; call `WaitUserPromptAnswer` before disarming in that case. An arm left behind would answer an unrelated dialog later, so disarm after every armed action, including the error path.
+
+`WaitUserPromptAnswer([timeoutMs])` (default 10000 ms) keeps receiving until the browser acknowledges the answer and returns `True` only then. `UserPromptAnswerState` returns one word, and `UserPromptAnswerStatus` a detailed line:
+
+| State | Meaning |
+| :--- | :--- |
+| `armed` | Waiting for a dialog. |
+| `sent` | The answer was sent; the browser's reply has not arrived yet. |
+| `answered` | The browser accepted the answer. |
+| `protocol-error` | The browser rejected the answer; `UserPromptAnswerStatus` shows the error. |
+| `auto-handled` | The session setting was not ignore, so the browser had already closed the dialog. Nothing was sent. |
+| `disarmed` | Removed before any dialog used it. |
+| `cleared` | The connection ended while armed. |
+| `send-failed` / `hook-error` | The answer could not be sent. |
+
+If no arm matches a dialog, the click waits until its command timeout (Err 604, about 30 seconds) and the dialog stays open. Close it with `ExecuteHandleUserPrompt accept, [userText], [contextId]`, which answers a dialog that is already open while no action is waiting on it.
+
+The Discovery Log records each dialog as `[USER-PROMPT-OPENED]` and `[USER-PROMPT-CLOSED]`, each arm as `[USER-PROMPT-ARM]`, and an arm that no dialog used as `[USER-PROMPT-DISARM] unused=true`.
 
 ### 3. Download
 
@@ -1288,8 +1341,8 @@ bidi.StopAndSaveDiscoveryLog
 
 * A text field reports `change` when it loses focus. Switching to the STOP tab was enough in testing on Edge; if the last input is missing from the log, press Tab before clicking STOP.
 * Actions in popups and new tabs opened from the recorded page are recorded too; see [Recording popups and new tabs](#recording-popups-and-new-tabs).
-* `alert`, `confirm`, and `prompt` dialogs may close by themselves while recording. In testing on Edge they closed as soon as they appeared. This depends on the browser and the WebDriver session's prompt setting; the recorder does not handle dialogs itself.
-* `event=focusin` means only that an element gained focus. It also appears after a Tab key press, when focus returns to the opener after a popup closes, and whenever the browser window or tab regains focus (then on the element that last had focus). Do not replay it alone as a click or key press.
+* `alert`, `confirm`, and `prompt` dialogs are recorded as `[USER-PROMPT-OPENED]` and `[USER-PROMPT-CLOSED]`: the dialog type, the session setting (`handler=`), and OK or Cancel (`accepted=`). Dialog text and typed text are not logged, only their lengths. With `svbaIgnore`, as in `Main09`, a dialog waits for you; with the default setting the browser closes it at once (`handler=dismiss`), and `accepted=` then shows that automatic choice. DOM sampling pauses while a dialog is open (`promptPollPauses` in `[RECORDER-QUEUE-STATS]`).
+* `event=focusin` means only that an element gained focus. It also appears after a Tab key press, when focus returns to the opener after a popup closes, when a JavaScript dialog closes, and whenever the browser window or tab regains focus (then on the element that last had focus). Do not replay it alone as a click or key press.
 * `actionable=(none)` means no button, link, form control, label with a control, or ARIA widget was found on the event path, for example a click on the page background. Such a line describes only the element itself, with `targetText=` when its visible text is a short label.
 * The start and end of a download are recorded too; see [Recording downloads](#recording-downloads). Edge may also log `[NAV]` lines for `downloads-hub/` from its own download panel; these are not page navigations.
 * A page shown again with the browser's Back button is not loaded anew, so it has no `[NAV]` lines; the log marks it with `[USER-ACTION-RESTORED]`. Replay that step with `ExecuteTraverseHistory -1`. The browser then re-sends that page's earlier actions; each is logged once and counted as `replayDropped` in `[USER-ACTION-STATS]`.
