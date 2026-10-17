@@ -45,7 +45,7 @@ Use `Main09` in the standard module `BiDi_Sample`. In the VBE, place the cursor 
 
 1. When `Main09` starts, an input box asks for the URL of the page to record (default: `https://note.com/`).
 2. The page opens, and a separate tab with a **STOP RECORDING** button appears. The recorded tab then comes back to the front.
-3. Wait until the page has finished loading, then perform the actions you want to automate by hand. After each action, wait until the page has settled before starting the next one. Each action's requests and screen changes then form a separate block in the log, and the AI can tell the actions apart.
+3. Wait until the page has finished loading, then perform the actions you want to automate by hand. Right after moving to another page, buttons and input fields can appear a moment later even when the page looks loaded; wait until the element you want is on screen before operating it. After each action, wait until the page has settled before starting the next one. Each action's requests and screen changes then form a separate block in the log, and the AI can tell the actions apart.
 4. When you have finished, switch to the STOP tab and click the button (closing the tab with × also ends the recording). If you do neither, the recording ends 300 seconds after the STOP tab opened.
 5. `discovery_log.txt` is saved in the same folder as the workbook.
 
