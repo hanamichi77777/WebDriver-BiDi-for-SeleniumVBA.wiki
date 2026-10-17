@@ -75,6 +75,7 @@ Use BiDiCommandWrapper.cls and BiDi_Sample.bas as references, and follow these r
 - For actions in a context listed by [USER-ACTION-SCOPE] status=added, open that popup with ExecuteOpenNewContext and operate it with the returned context ID
 - If the button that opens a popup is inside a frame, pass that frame's context ID as ownerContextId to ExecuteOpenNewContext
 - Do not wait for network idle on a click that closes its own popup
+- For each [USER-PROMPT-OPENED], follow the JS dialog rules at the end of the log's ANALYSIS REQUEST (create the session with svbaIgnore and arm the answer before the action)
 - Record a Discovery Log for re-verification: call StartDiscoveryLog (without captureUserActions) before the first navigation, and save it with StopAndSaveDiscoveryLog ".\discovery_log_replay.txt" at the end, also when the run stops on an error. Put a constant at the top of the module to turn recording on or off
 - Use only APIs and arguments that can be verified in the supplied source code
 Text I typed: "Sapporo" in the origin field
