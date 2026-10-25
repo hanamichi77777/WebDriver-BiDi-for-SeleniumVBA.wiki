@@ -111,6 +111,8 @@ bidi.ExecuteClick "//li[@id='nav3']//a"
 
 If an element is found but the click has no effect, although the same click worked during the recording, the site may ignore JavaScript clicks. Recorded clicks are real mouse clicks, while `ExecuteClick` uses `element.click()` by default. Set `bidi.UseTrustedClick = True` before that click (see [ExecuteClick](#executeclickxpath-searchtimeoutms-waitnetworkidle--contextid)).
 
+If `UseTrustedClick = True` raises `... is not available in context ...: this tab does not answer context-targeted commands`, the action runs in a tab that answers only through its window realm (see *Basic Rules* in section 3). Use the default JavaScript click there.
+
 If a click stops for about 30 seconds and then fails with Err 604 while a JavaScript dialog stays open, the dialog's answer was not set. Check that the session is created with `caps.SetUnhandledPromptBehavior svbaIgnore` and that `bidi.ArmUserPromptAnswer` comes right before that click (see *JS dialogs* in section 2 of the API details).
 
 If that still does not work, open the browser's DevTools (F12), show the intended element and two or three levels of its ancestors in the Elements panel, and give the AI a screenshot. The element to operate is often a parent of the visible text. If an attribute value is long or easy to misread, also paste that value or the element's outerHTML as text. Ask the AI to build the XPath from stable attributes and to make sure it matches the visible element, not a hidden duplicate.
@@ -135,7 +137,7 @@ The log keeps button and label text, the text of chosen options, and the URL ent
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v7.7** API and runtime behavior. For the changes in each version, see [Release Notes](Release-Notes).
+This page reflects the **v7.8** API and runtime behavior. For the changes in each version, see [Release Notes](Release-Notes).
 
 ## 📐 Basic Rules
 
@@ -148,6 +150,8 @@ This page reflects the **v7.7** API and runtime behavior. For the changes in eac
 **Wait deadline:** `maxTimeoutMs` is the real upper limit of a wait. Every command the wait sends to the browser, including retries and recovery after a page navigation, is kept within the remaining time. A lost session is reported as `vbObjectError + 1030`, not as a timeout. `WaitForUrlStability` is outside this rule and keeps its own timing.
 
 **How clicks are made:** By default, `ExecuteClick` clicks with JavaScript `element.click()`. Set `bidi.UseTrustedClick = True` only for sites that need native pointer clicks. File dialogs, new tab/window capture, and download triggers always use native pointer clicks, regardless of this setting.
+
+**Tabs that answer only through their window realm:** On some sites a tab opened from the page does not reply to commands addressed to the tab, while scripts sent to its window realm still run. The J-PlatPat detail view (Edge) behaves this way, whether it is opened by automation or by hand. The wrapper notices this on the first action in such a tab (about 2.5 s, once per page) and sends that tab's element lookups and scripts to its window realm, so element actions, readers, the SPA wait, and stale-element recovery work as in any other tab. Commands that can only be addressed to the tab itself are unavailable there: `UseTrustedClick = True`, `useNativeKeys:=True`, and file selection raise an error at once, and native-click triggers (new tab/window capture, downloads), navigation, history traversal, and `ArmUserPromptAnswer` are not supported in that tab. The Discovery Log shows `[CONTEXT-ROUTE] route=realm` for such a tab. Other tabs, windows, and frames keep the normal route.
 
 ---
 
@@ -971,6 +975,8 @@ The returned `Dictionary` contains:
 | `kind` | `tab`, `window`, or `unknown`. When both client-window IDs are available, equal IDs mean `tab`; different IDs mean `window`. |
 
 The method follows an **exactly-one-trigger / exactly-one-new-context** contract. It does not replay the trigger after an ambiguous failure. If multiple matching top-level contexts appear, lifecycle events are lost after the arm boundary, or the captured context is destroyed before capture completes, the wrapper raises an error instead of guessing which context should be returned.
+
+To operate the captured tab or window, pass `context` as `contextId` to element actions and readers. If that tab answers only through its window realm, the wrapper switches to it on the first action (see *Tabs that answer only through their window realm* in [Basic Rules](#-basic-rules)).
 
 #### Main-context pinning: SetMainContextId / GetMainContextId
 
