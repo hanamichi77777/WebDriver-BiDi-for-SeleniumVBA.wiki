@@ -111,7 +111,9 @@ bidi.ExecuteClick "//li[@id='nav3']//a"
 
 If an element is found but the click has no effect, although the same click worked during the recording, the site may ignore JavaScript clicks. Recorded clicks are real mouse clicks, while `ExecuteClick` uses `element.click()` by default. Set `bidi.UseTrustedClick = True` before that click (see [ExecuteClick](#executeclickxpath-searchtimeoutms-waitnetworkidle--contextid)).
 
-If `UseTrustedClick = True` raises `... is not available in context ...: this tab does not answer context-targeted commands`, the action runs in a tab that answers only through its window realm (see *Basic Rules* in section 3). Use the default JavaScript click there.
+If typed text appears in the field but the page does not react (no search, no suggestions, and an armed response never arrives), first check the XPath and `contextId`. If they are right, the site may ignore JavaScript input. Set `bidi.UseNativeKeys = True` before that input (see *ExecuteInputValue* in section 3).
+
+If `UseTrustedClick = True` or native key input raises `... is not available in context ...: this tab does not answer context-targeted commands`, the action runs in a tab that answers only through its window realm (see *Basic Rules* in section 3). Use the default JavaScript click or input there.
 
 If a click stops for about 30 seconds and then fails with Err 604 while a JavaScript dialog stays open, the dialog's answer was not set. Check that the session is created with `caps.SetUnhandledPromptBehavior svbaIgnore` and that `bidi.ArmUserPromptAnswer` comes right before that click (see *JS dialogs* in section 2 of the API details).
 
@@ -137,7 +139,7 @@ The log keeps button and label text, the text of chosen options, and the URL ent
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v7.8** API and runtime behavior. For the changes in each version, see [Release Notes](Release-Notes).
+This page reflects the **v7.9** API and runtime behavior. For the changes in each version, see [Release Notes](Release-Notes).
 
 ## 📐 Basic Rules
 
@@ -149,9 +151,9 @@ This page reflects the **v7.8** API and runtime behavior. For the changes in eac
 
 **Wait deadline:** `maxTimeoutMs` is the real upper limit of a wait. Every command the wait sends to the browser, including retries and recovery after a page navigation, is kept within the remaining time. A lost session is reported as `vbObjectError + 1030`, not as a timeout. `WaitForUrlStability` is outside this rule and keeps its own timing.
 
-**How clicks are made:** By default, `ExecuteClick` clicks with JavaScript `element.click()`. Set `bidi.UseTrustedClick = True` only for sites that need native pointer clicks. File dialogs, new tab/window capture, and download triggers always use native pointer clicks, regardless of this setting.
+**How clicks are made:** By default, `ExecuteClick` clicks with JavaScript `element.click()`. Set `bidi.UseTrustedClick = True` only for sites that need native pointer clicks. File dialogs, new tab/window capture, and download triggers always use native pointer clicks, regardless of this setting. Likewise, `ExecuteInputValue` types with JavaScript by default; set `bidi.UseNativeKeys = True` only for sites that need native key input.
 
-**Tabs that answer only through their window realm:** On some sites a tab opened from the page does not reply to commands addressed to the tab, while scripts sent to its window realm still run. The J-PlatPat detail view (Edge) behaves this way, whether it is opened by automation or by hand. The wrapper notices this on the first action in such a tab (about 2.5 s, once per page) and sends that tab's element lookups and scripts to its window realm, so element actions, readers, the SPA wait, and stale-element recovery work as in any other tab. Commands that can only be addressed to the tab itself are unavailable there: `UseTrustedClick = True`, `useNativeKeys:=True`, and file selection raise an error at once, and native-click triggers (new tab/window capture, downloads), navigation, history traversal, and `ArmUserPromptAnswer` are not supported in that tab. The Discovery Log shows `[CONTEXT-ROUTE] route=realm` for such a tab. Other tabs, windows, and frames keep the normal route.
+**Tabs that answer only through their window realm:** On some sites a tab opened from the page does not reply to commands addressed to the tab, while scripts sent to its window realm still run. The J-PlatPat detail view (Edge) behaves this way, whether it is opened by automation or by hand. The wrapper notices this on the first action in such a tab (about 2.5 s, once per page) and sends that tab's element lookups and scripts to its window realm, so element actions, readers, the SPA wait, and stale-element recovery work as in any other tab. Commands that can only be addressed to the tab itself are unavailable there: `UseTrustedClick = True`, native key input (`UseNativeKeys = True` or `useNativeKeys:=True`), and file selection raise an error at once, and native-click triggers (new tab/window capture, downloads), navigation, history traversal, and `ArmUserPromptAnswer` are not supported in that tab. The Discovery Log shows `[CONTEXT-ROUTE] route=realm` for such a tab. Other tabs, windows, and frames keep the normal route.
 
 ---
 
@@ -189,7 +191,7 @@ This page reflects the **v7.8** API and runtime behavior. For the changes in eac
 | | `searchShadow:=True` | **A parameter, not a method.** Available on every API that takes an element XPath. The same XPath is searched in the document and in every nested ShadowRoot in one call; see the Shadow DOM section below. |
 | | `ProbeShadowXPathSupport` | Checks on the current page whether the browser supports the XPath-based Shadow DOM search and returns the result as JSON. |
 | **SPA Synchronization** | `ArmContentSignal` | Opens a one-shot completion gate when the subtree of an **existing element is rewritten**. This prevents the SPA wait from ending before delayed rendering begins. |
-| | `ArmNetworkSignal` | Opens a one-shot completion gate when a matching API response arrives. This is useful when a specific response provides reliable evidence that an operation has completed. |
+| | `ArmNetworkSignal` | Opens a one-shot completion gate when a matching API response arrives. This is useful when a specific response provides reliable evidence that an operation has completed. Responses that arrived before the arm and OPTIONS responses do not count; `requestMethod` can restrict the method. |
 | | `ArmVisibilitySignal` | Opens a one-shot completion gate when a new or hidden element becomes visible. This is useful for result panels, dialogs, and dynamically inserted controls. |
 | **Management/Optimization** | `AddIdleIgnoreSelector` | Excludes DOM mutations inside elements matching a CSS selector from SPA-idle detection. This is useful for clocks, animations, and other continuously updated regions that are unrelated to operation completion. |
 | | `AddIdleIgnoreNetworkPattern` | Excludes matching network requests from SPA-idle detection. Because the requests are not blocked, telemetry and high-frequency background traffic can be ignored without changing page behavior. |
@@ -197,7 +199,8 @@ This page reflects the **v7.8** API and runtime behavior. For the changes in eac
 | | `ExecuteWebExtensionInstall` | **Installs a browser extension dynamically** through WebDriver BiDi `webExtension.install`, with protocol-response validation. |
 | | `AllowUiPump` | Controls guarded Office `DoEvents` during connection and command-correlation waits. Default: `False`. Set to `True` only when UI responsiveness is required during long synchronous waits and VBA re-entry is acceptable. |
 | | `PreferVisibleMatch` | When an XPath matches several elements, actions use the first visible match (Default: `True`). Set `False` to use the first match in document order. |
-| | `UseTrustedClick` | `False` (default): clicks with JavaScript `element.click()`. `True`: clicks with a native pointer click (`isTrusted=true`) after checking that the target is topmost at its center, and falls back to `element.click()` when it is covered. Enable only for sites that reject JavaScript clicks. |
+| | `UseTrustedClick` | `False` (default): clicks with JavaScript `element.click()`. `True`: clicks with a native pointer click (`isTrusted=true`) after checking that the target is topmost at its center, and falls back to `element.click()` when it is covered. A target with no layout box yet is re-tested until it has one, within `maxTimeoutMs`. Enable only for sites that reject JavaScript clicks. |
+| | `UseNativeKeys` | `False` (default): `ExecuteInputValue` types with JavaScript. `True`: later `ExecuteInputValue` calls that omit `useNativeKeys` use native key input. Enable only for sites that ignore JavaScript input. |
 | **AI Collaboration** | `StartDiscoveryLog` | Records browser communication, errors, DOM changes, and SPA signal activity in detail. Outputs "AI-Ready" logs that LLMs such as Gemini or ChatGPT can use to diagnose causes and propose suitable wait conditions. |
 | | `StopAndSaveDiscoveryLog` | Drains queued events, stops Discovery Log recording, and saves the result as a UTF-8 file without a BOM. The specified output file is overwritten if it already exists. |
 | | `OpenDiscoveryStopTab` | Opens a **STOP RECORDING** button in a tab separate from the recorded page, to end a manual recording. |
@@ -283,7 +286,7 @@ bidi.ExecuteClick "//button[@id='submit-order']"
 bidi.ExecuteClick "//button[@id='submit-order']", searchShadow:=True
 ```
 
-**How the click is delivered.** By default the wrapper clicks the element itself with JavaScript `element.click()`. With `bidi.UseTrustedClick = True`, it checks that the element is topmost at its center and sends a native pointer click (`pointerdown`, `mousedown`, `click`, all `isTrusted=true`), as a person would. If another element covers the target, such as a suggestion list or a banner, it clicks the element itself with `element.click()` instead and records the reason in the Discovery Log as `[TRUSTED-HITTEST]`. The setting applies to `ExecuteClick` and the dropdown clicks of `ExecuteSelectValue`. `ExecuteRegisterAutoClicker` always clicks with JavaScript.
+**How the click is delivered.** By default the wrapper clicks the element itself with JavaScript `element.click()`. With `bidi.UseTrustedClick = True`, it checks that the element is topmost at its center and sends a native pointer click (`pointerdown`, `mousedown`, `click`, all `isTrusted=true`), as a person would. If another element covers the target, such as a suggestion list or a banner, it clicks the element itself with `element.click()` instead and records the reason in the Discovery Log as `[TRUSTED-HITTEST]`. If the target has no layout box yet (for example a control in an iframe that is still off-screen), the check scrolls it into view and is repeated until the target has a box, within the action's `maxTimeoutMs`; the Discovery Log records this as `[TRUSTED-HITTEST-WAIT]`. The setting applies to `ExecuteClick` and the dropdown clicks of `ExecuteSelectValue`. `ExecuteRegisterAutoClicker` always clicks with JavaScript.
 
 Use native pointer clicks only for sites that ignore JavaScript clicks, for example a control that reacts to `pointerdown`/`mousedown` or rejects untrusted events. The *Click* page of UI Testing Playground is one: its button changes color only with `UseTrustedClick = True`. Clicks in a manual recording are always real mouse clicks, so a click that worked while recording but does nothing on replay points to this setting. They can also break a site: on Google Flights they made the search results fail. Whether a site breaks cannot be detected in advance; run the scenario with `True` and `False` and compare the results and the Discovery Log.
 
@@ -306,9 +309,11 @@ Inputs text while protecting against stale or replaced input targets. The defaul
 
 If `useNativeKeys:=True`, the method uses WebDriver BiDi `input.performActions` for native key input. If `useKeyEvents:=False`, it uses the historical JavaScript `execCommand`/fallback input path. `useNativeKeys` takes precedence when both options are specified.
 
+`bidi.UseNativeKeys = True` makes native key input the default for later calls that omit `useNativeKeys`. An explicit `useNativeKeys` argument still decides, and so does `useKeyEvents:=False` when `useNativeKeys` is omitted. The VBE shows the parameter as `UseNativeKeys`, the same name as the property; VBA names are not case-sensitive, so `useNativeKeys:=True` works as before.
+
 Before typing, the default and `useKeyEvents:=False` paths wait until the focused element is a text field: a `<textarea>`, or an `<input>` whose type is `text`, `search`, `url`, or `tel` or that has no type. On other input types the wait runs to its 3-second limit, and `useKeyEvents:=False` then falls back to the default path, which the Discovery Log records as `[INPUT-BULK-FALLBACK]`.
 
-`selectAllFirst:=True` (Default: False) prepends a native `Ctrl+A` chord before the requested keys, so the existing value is replaced by a real keyboard gesture. It applies only together with `useNativeKeys:=True`; the other input paths ignore it.
+`selectAllFirst:=True` (Default: False) prepends a native `Ctrl+A` chord before the requested keys, so the existing value is replaced by a real keyboard gesture. It applies only to native key input; the other input paths ignore it.
 
 ```VBA
 ' Default guarded character-by-character input
@@ -319,6 +324,11 @@ bidi.ExecuteInputValue _
     "//input[@id='username']", _
     "vba_user", _
     useNativeKeys:=True
+
+' Native key input for every later call that omits useNativeKeys
+bidi.UseNativeKeys = True
+bidi.ExecuteInputValue "//input[@id='username']", "vba_user"
+bidi.UseNativeKeys = False
 
 ' Native key input that first selects the existing value (Ctrl+A)
 bidi.ExecuteInputValue _
@@ -1039,7 +1049,7 @@ The following three methods add explicit completion evidence to the next SPA syn
 | API | Completion Evidence | Trigger Type |
 | :--- | :--- | :--- |
 | `ArmContentSignal(xpath, [includeAttributes], [contextId], [searchShadow], [requireUnlocker])` | An existing element's subtree is rewritten | Edge |
-| `ArmNetworkSignal(pattern, [contextId], [allowContextless])` | A matching API response arrives | Event |
+| `ArmNetworkSignal(pattern, [contextId], [allowContextless], [requestMethod])` | A matching API response arrives | Event |
 | `ArmVisibilitySignal(xpath, [contextId], [searchShadow], [requireUnlocker])` | A new or hidden element becomes visible | Level, latched |
 
 When a signal is detected, the DOM-quiet timer is reset. The wrapper then observes a complete `minStableMs` quiet period after the signal. This prevents the wait from ending during the settle-to-render gap without requiring a larger fixed wait threshold.
@@ -1070,9 +1080,11 @@ bidi.ArmContentSignal "//*[@id='result-list']", searchShadow:=True
 bidi.ExecuteClick searchButtonXPath
 ```
 
-#### ArmNetworkSignal(pattern, [contextId], [allowContextless])
+#### ArmNetworkSignal(pattern, [contextId], [allowContextless], [requestMethod])
 
 Opens the completion gate when a matching API response is received through the WebDriver BiDi `network.responseCompleted` event. `contextId` can explicitly bind the signal to the intended tab or frame.
+
+A response that reached the wrapper before the arm does not count (`[SPA-SIGNAL-STALE-SKIP]`), even if it is processed later. OPTIONS responses (CORS preflights) do not count unless `requestMethod:="OPTIONS"` is given (`[SPA-SIGNAL-METHOD-SKIP]`). A response to a request started before the arm can still count when it completes after the arm, so a hit does not prove that the action caused the response.
 
 The pattern uses the same notation as `AddIdleIgnoreNetworkPattern`. Matching is performed before Discovery Log or recorder filtering, so a filtered response can still be used as completion evidence.
 
@@ -1088,6 +1100,7 @@ This method is useful when a specific API response provides clearer completion e
 * **pattern** (String): URL pattern of the response to wait for. An empty pattern raises an error.
 * **contextId** (String): Optional tab or frame context that owns the signal. Only responses whose browsing context matches it exactly can satisfy the signal; responses from other tabs or frames are rejected (`[SPA-SIGNAL-CTX-MISS]`).
 * **allowContextless** (Boolean): Also accept matching responses that carry no browsing context, typically requests issued by a Web Worker (Default: False). Such a hit cannot be attributed to the owner tab, so the log marks it `ctx=(empty) | contextlessOptIn=true | attribution=unverified`. Enable it only when the Discovery Log shows the completion response with `ctx=(empty)`.
+* **requestMethod** (String): Accept only responses to this HTTP method, for example `"POST"` (Default: any method except OPTIONS). The `[SPA-SIGNAL-HIT]` line shows `method=`.
 
 ```VBA
 ' Evidence: the results API, fetched by a Web Worker, has arrived
@@ -1158,6 +1171,8 @@ Signal activity is recorded in the diagnostic timeline.
 [SPA-SIGNAL-ARM]
 [SPA-SIGNAL-HIT]
 [SPA-SIGNAL-ARM-FAIL]
+[SPA-SIGNAL-STALE-SKIP]
+[SPA-SIGNAL-METHOD-SKIP]
 [SPA-SIGNAL-LOST]
 [SPA-SIGNAL-DISARM]
 ```
