@@ -139,7 +139,7 @@ The log keeps button and label text, the text of chosen options, and the URL ent
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v7.9** API and runtime behavior. For the changes in each version, see [Release Notes](Release-Notes).
+This page reflects the **v8.0** API and runtime behavior. For the changes in each version, see [Release Notes](Release-Notes).
 
 ## 📐 Basic Rules
 
@@ -1268,12 +1268,11 @@ bidi.ExecuteEnableResourceBlocking blockList
 
 Installs a Chrome extension from the specified path into the current browser session. This allows for dynamic integration of ad blockers, security enhancements, or specific business auxiliary tools within the automation process.
 
-* **extensionPath** (String): File path to the extension.
+* **extensionPath** (String): The extension's version folder that directly contains `manifest.json`. The folder name changes when Chrome updates the extension; `Main01` picks the newest one automatically.
 
 ```VBA
-' Settings to enable Chrome extensions
-caps.AddArguments "--remote-debugging-pipe"
-caps.AddArguments "--enable-unsafe-extension-debugging"
+' Current Chrome needs no extra startup flags (older builds may need
+' --remote-debugging-pipe and --enable-unsafe-extension-debugging)
 
 ' Dynamically install a Chrome extension
 bidi.ExecuteWebExtensionInstall _
@@ -1444,7 +1443,7 @@ Stops Discovery Log recording and saves the captured timeline to the specified f
 
 The log is saved as UTF-8 without a byte-order mark (BOM) and includes the analysis request, configuration details, signal diagnostics, suppressed-noise summary, and the recorded timeline.
 
-Near the end of the log, the `[RECORDER-QUEUE-STATS]` line shows whether the Recorder kept up with the browser. If `asyncLossSinceStart` is not 0, some events were lost; the part lost because a single message exceeded the 5 MiB receive limit is shown in parentheses, for example `asyncLossSinceStart=2 (transportOversize=2)`. Such messages are usually image requests whose URL is a huge `data:` URI, and this loss is expected.
+Near the end of the log, the `[RECORDER-QUEUE-STATS]` line shows whether the Recorder kept up with the browser. If `asyncLossSinceStart` is not 0, some events were lost; the part lost because a single message exceeded the 5 MiB receive limit is shown in parentheses, for example `asyncLossSinceStart=2 (transportOversize=2, critical=0)`. Such messages are usually image requests whose URL is a huge `data:` URI, and this loss is expected. Since v8.0 other causes are listed when nonzero, such as `parsedOversize=` for an event over the 512 KiB parse limit. `critical=0` means no context, download, or file-dialog event was lost, so the loss did not affect waits or captures.
 
 With `captureUserActions`, the method first removes the recorder's listeners from every frame. Each frame gets at most 2 seconds to answer. A frame that does not answer, typically an embedded social-media button, is named in a `[USER-ACTION-CLEANUP-WARN] ctx=...` line and the save continues; the listeners left there do nothing after the recording ends.
 
