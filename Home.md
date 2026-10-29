@@ -139,7 +139,7 @@ The log keeps button and label text, the text of chosen options, and the URL ent
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v8.0** API and runtime behavior. For the changes in each version, see [Release Notes](Release-Notes).
+This page reflects the **v8.1** API and runtime behavior.
 
 ## 📐 Basic Rules
 
@@ -1222,7 +1222,7 @@ Excludes network requests whose URLs contain the specified pattern from SPA-idle
 
 This is suitable for telemetry, analytics, periodic status checks, and other background traffic that is unrelated to completion of the current browser operation.
 
-* **urlPattern** (String): URL substring to exclude from SPA-idle monitoring.
+* **urlPattern** (String): URL substring to exclude from SPA-idle monitoring. The pattern is matched against the URL that page code passed to `fetch()` / `XMLHttpRequest.open()`, which is often relative for same-origin requests; omit the host in that case (for example `"/search?tbm=map"`). `*` can be used as a wildcard.
 
 ```VBA
 ' Ignore telemetry traffic during SPA synchronization
