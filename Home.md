@@ -139,7 +139,7 @@ The log keeps button and label text, the text of chosen options, and the URL ent
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v8.1** API and runtime behavior.
+This page reflects the **v8.2** API and runtime behavior.
 
 ## 📐 Basic Rules
 
@@ -1373,6 +1373,7 @@ bidi.StopAndSaveDiscoveryLog
 * A click that the page performs itself with `element.click()` is recorded in the same form as a click you made. If one click of yours makes the page click other elements, the log shows all of them; tell the AI which clicks were yours.
 * Some sites rewrite a frame in place with `document.open()`, which removes the listeners. `RecordEventsForSeconds` reattaches them about 0.3–0.5 s later and logs `[USER-ACTION-REHOOK]`. An action within that gap may be missed. The reattachment runs only inside `RecordEventsForSeconds`.
 * `[USER-ACTION-STATS]` at the end of the log summarizes the counts. `rehookGone` counts frames that had already disappeared, for example after moving to another page; this is normal.
+* Each action is numbered per page (`seq=`). At the end, the recorder checks the numbers: a missing number is logged as `[USER-ACTION-GAP]`, one lost just before STOP as `[USER-ACTION-SEQ-END]`, and a click confirmation whose pointerdown never arrived as `[USER-ACTION-CONFIRM-ORPHAN]`. `gapNumbers=0` with `seqEndChecked=1` in `[USER-ACTION-STATS]` means every action reached the log; `seqEndUnverified` counts pages that could not be checked at the end (for example after moving to another page), which means unknown, not lost.
 * Labels, button text, and `selectedText` may contain personal information. Review the whole log before sharing it.
 * If the listener script could not be removed at the end of a previous recording, `StartDiscoveryLog` raises an error. Close the browser and start a new session with a new `BiDiCommandWrapper`.
 
@@ -1444,6 +1445,8 @@ Stops Discovery Log recording and saves the captured timeline to the specified f
 The log is saved as UTF-8 without a byte-order mark (BOM) and includes the analysis request, configuration details, signal diagnostics, suppressed-noise summary, and the recorded timeline.
 
 Near the end of the log, the `[RECORDER-QUEUE-STATS]` line shows whether the Recorder kept up with the browser. If `asyncLossSinceStart` is not 0, some events were lost; the part lost because a single message exceeded the 5 MiB receive limit is shown in parentheses, for example `asyncLossSinceStart=2 (transportOversize=2, critical=0)`. Such messages are usually image requests whose URL is a huge `data:` URI, and this loss is expected. Since v8.0 other causes are listed when nonzero, such as `parsedOversize=` for an event over the 512 KiB parse limit. `critical=0` means no context, download, or file-dialog event was lost, so the loss did not affect waits or captures.
+
+Since v8.2, the communicator's event queue is enlarged while recording (`fifoCap=20000`, `fifoByteCap=134217728`, that is 20,000 events and 128 MiB) and restored when the recording stops, so a page that loads thousands of resources at once does not lose events. `maxFifoBytes` shows the peak amount held. If the queue still overflows, the loss is listed as `fifoOverflow=n`, and `(byBytes=m)` tells how many of those were discarded because of the size limit rather than the count limit. `[FIFO-PHASE]` lines show where it happened: during navigation (`nav-end`), while waiting for the URL to settle (`url-stable-end`), during the SPA wait (`spa-end`), or while you operate the page (`manual-drain`).
 
 With `captureUserActions`, the method first removes the recorder's listeners from every frame. Each frame gets at most 2 seconds to answer. A frame that does not answer, typically an embedded social-media button, is named in a `[USER-ACTION-CLEANUP-WARN] ctx=...` line and the save continues; the listeners left there do nothing after the recording ends.
 
