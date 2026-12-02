@@ -139,7 +139,7 @@ The log keeps button and label text, the text of chosen options, and the URL ent
 
 In this article, I will introduce particularly powerful and practical major APIs from the VBA class `BiDiCommandWrapper`, which fuses the WebDriver BiDi protocol and CDP (Chrome DevTools Protocol).
 
-This page reflects the **v8.3** API and runtime behavior.
+This page reflects the latest release. Features added in a specific version are marked "since vX.Y".
 
 ## 📐 Basic Rules
 
