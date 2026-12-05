@@ -1,3 +1,5 @@
+> 🇯🇵 日本語版はこちら / Japanese version: [Qiita](https://qiita.com/sele_chan/items/6475a1f7ae8a21435d6c)
+
 # 1 Implementation Procedure for SeleniumVBA (ver.7.2 or later)
 
 (1) To enable WebSocket communication from VBA, please import the one standard module starting with "BiDi_" and the two class modules starting with "BiDi" into the SeleniumVBA file you wish to use.
