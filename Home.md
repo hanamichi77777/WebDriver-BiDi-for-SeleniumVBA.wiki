@@ -930,7 +930,7 @@ bidi.ExecuteCloseContext popupContextId
 
 Use `MatchByUrl` instead of `MatchByTitle` when the popup is more reliably identified by its URL. For SPA popups, `document.readyState = "complete"` does not necessarily mean that all asynchronous rendering has finished, so a target-element or SPA-specific wait may still be required after obtaining the Context ID.
 
-> **Print preview:** The print preview opened by `window.print()` (`edge://print/`) does not appear in the BiDi browsing-context tree, so this method cannot find it (observed on Edge 154, 2026-10-03). The preview is visible to classic WebDriver as a second window handle; operate the print dialog through classic SeleniumVBA.
+> **Print preview:** Whether this method can find the print preview opened by `window.print()` depends on the browser and driver version. On Edge 154 (observed 2026-10-03), the preview (`edge://print/`) did not appear in the BiDi browsing-context tree, and the method timed out. On Edge 158 and on Chrome 159 with ChromeDriver 158 and 159 (observed 2026-12-11), the preview (`edge://print/`, `chrome://print/`) is a top-level browsing context: `ExecuteFindWindowContextId(MatchByUrl, "edge://print")` (or `"chrome://print"`) returns its context ID, and readers such as `ExecuteGetText` with `searchShadow:=True` work there. Only read access was verified; operate the print dialog (printer selection, settings, printing) through classic SeleniumVBA, which sees the preview as a second window handle.
 
 #### ExecuteOpenNewContext(triggerXPath, [searchTimeoutMs], [timeoutMs], [ownerContextId])
 
