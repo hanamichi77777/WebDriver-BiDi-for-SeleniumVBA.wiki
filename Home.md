@@ -1301,7 +1301,7 @@ bidi.AllowUiPump = True
 
 This setting applies to guarded connection/command waits. Short Discovery Log recording through `RecordEventsForSeconds` retains its own UI-yield behavior.
 
-#### StartDiscoveryLog([excludeImagesAndCss], [captureUserActions], [capturePopupActions])
+#### StartDiscoveryLog([excludeImagesAndCss], [captureUserActions], [capturePopupActions], [captureFrameDomActivity])
 
 Records events occurring inside the browser in an "AI-decipherable format." By feeding the saved logs to Gemini or ChatGPT, you can achieve "AI-Ready" debugging where error causes and suitable synchronization conditions can be analyzed.
 
@@ -1331,6 +1331,7 @@ Recording continues until `StopAndSaveDiscoveryLog` is called.
 * **excludeImagesAndCss** (Boolean): Leave common image/CSS entries out of the log (Default: True). It filters log entries only and does not block the resources.
 * **captureUserActions** (Boolean): Record the elements operated by hand (Default: False). See below.
 * **capturePopupActions** (Boolean): Also record actions in popups and new tabs opened from the recorded page (Default: True). It takes effect only with `captureUserActions:=True`; pass `False` to record the recorded tab and its frames only. See [Recording popups and new tabs](#recording-popups-and-new-tabs).
+* **captureFrameDomActivity** (Boolean): Also record DOM changes inside iframes as `[SPA-ACT-FRAME]` lines (Default: True, since v8.5). It takes effect only with `captureUserActions:=True`; pass `False` to leave iframes out. See [Recording the elements you operate](#recording-the-elements-you-operate).
 
 ##### Recording the elements you operate
 
@@ -1371,6 +1372,7 @@ bidi.StopAndSaveDiscoveryLog
 * A page shown again with the browser's Back button is not loaded anew, so it has no `[NAV]` lines; the log marks it with `[USER-ACTION-RESTORED]`. Replay that step with `ExecuteTraverseHistory -1`. The browser then re-sends that page's earlier actions; each is logged once and counted as `replayDropped` in `[USER-ACTION-STATS]`.
 * Not recorded: drag-and-drop drops, scrolling, hover, individual key presses (Enter, Tab, Esc, arrows), and typing inside rich-text (`contenteditable`) editors. A `pointerdown` with no `[USER-ACTION-CONFIRM]` can be a drag, a scrollbar, or a text selection; do not replay it as a click.
 * DOM sampling (`[SPA-ACT]`) pauses while the recorded tab navigates to another page, so a slow server does not delay the action and network lines. `navPollPauses` in `[RECORDER-QUEUE-STATS]` counts the pauses.
+* `[SPA-ACT]` samples DOM changes in the recorded tab's top page only. Changes inside iframes are written as `[SPA-ACT-FRAME]` lines (since v8.5, `captureFrameDomActivity`), with the frame's `ctx`; their XPaths are relative to that frame's own document. Shadow Roots inside iframes are included. These lines are for analysis only and do not affect waits.
 * URLs in a line (`href`, `src`, `frameUrl`) are resolved to absolute form and stripped of their query. They are not the page's literal attributes, so do not match them exactly with `@href='...'`; a relative `href` on the page will not match. Use an ancestor `id`, the visible text, or a distinctive part of the path instead.
 * A click that the page performs itself with `element.click()` is recorded in the same form as a click you made. If one click of yours makes the page click other elements, the log shows all of them; tell the AI which clicks were yours.
 * Some sites rewrite a frame in place with `document.open()`, which removes the listeners. `RecordEventsForSeconds` reattaches them about 0.3–0.5 s later and logs `[USER-ACTION-REHOOK]`. An action within that gap may be missed. The reattachment runs only inside `RecordEventsForSeconds`.
