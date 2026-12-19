@@ -179,7 +179,7 @@ This page reflects the latest release. Features added in a specific version are 
 | | `SetDownloadFolder` | Sets a global download destination for the current browser session through `browser.setDownloadBehavior`. The destination folder must already exist. |
 | | `SetDownloadDenied` | Denies browser downloads through `browser.setDownloadBehavior`. A denied transaction remains observable through `ExecuteDownloads` with transaction status `canceled`; the enclosing batch reports `failed` when any accepted transaction is canceled. |
 | | `ClearDownloadBehavior` | Clears the wrapper-owned global download behavior override and restores the browser/default download policy. Shutdown also performs best-effort cleanup when an override remains active. |
-| **Information Retrieval** | `ExecuteGetText` | Returns normalized `textContent` from the first element matching the XPath. Consecutive whitespace is collapsed and leading/trailing whitespace is removed. |
+| **Information Retrieval** | `ExecuteGetText` | Returns the displayed text of the first element matching the XPath, like SeleniumVBA's `GetText`: hidden text is omitted and line breaks are kept (since v8.6). `visibleOnly:=False` also returns hidden text. |
 | | `ExecuteGetAttribute` | Returns an element attribute. A missing attribute is returned as `Null`, while an existing empty attribute is returned as an empty string. |
 | | `ExecuteGetProperty` | Returns a scalar DOM property such as `value`, `checked`, or `selectedIndex`. Strings, Booleans, numbers, and `Null` are supported. |
 | | `ExecuteGetOuterHtml` | Returns the complete `outerHTML` of the first element matching the XPath, which is useful for diagnostics and structural inspection. |
@@ -721,11 +721,13 @@ All four methods accept:
 
 If the target element is not found within the search timeout, an error is raised instead of returning an ambiguous empty value.
 
-#### ExecuteGetText(xpath, [searchTimeoutMs], [contextId], [searchShadow], [requireUnlocker])
+#### ExecuteGetText(xpath, [searchTimeoutMs], [contextId], [searchShadow], [requireUnlocker], [visibleOnly])
 
-Returns normalized `textContent` from the element. Consecutive spaces, line breaks, tabs, and non-breaking spaces are collapsed into a single space, and leading/trailing whitespace is removed.
+Returns the text of the element as displayed, like SeleniumVBA's `GetText`. Text hidden by CSS is omitted, line breaks are kept as `vbCrLf`, and a non-breaking space (`&nbsp;`) is returned as an ordinary space.
 
-An existing element with no text returns an empty string.
+* **visibleOnly** (Boolean): Return only displayed text (Default: True). With `False`, the method returns `textContent`: hidden text is included, and whitespace and line breaks are returned as they are in the page.
+
+An existing element with no text, or a hidden element with the default `visibleOnly`, returns an empty string.
 
 ```VBA
 Dim providerName As String
@@ -734,7 +736,14 @@ providerName = bidi.ExecuteGetText( _
     "//h2[@class='provider-name']")
 
 Debug.Print providerName
+
+' Include text hidden by CSS
+Debug.Print bidi.ExecuteGetText( _
+    "//h2[@class='provider-name']", _
+    visibleOnly:=False)
 ```
+
+> **Changed in v8.6:** Up to v8.5 this method returned hidden text too, and collapsed line breaks and repeated spaces into one space. Check code that compares, splits, or converts the result.
 
 #### ExecuteGetAttribute(xpath, attributeName, [searchTimeoutMs], [contextId], [searchShadow], [requireUnlocker])
 
