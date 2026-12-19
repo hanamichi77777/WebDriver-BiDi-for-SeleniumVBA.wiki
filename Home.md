@@ -85,7 +85,12 @@ Text I typed: "Sapporo" in the origin field
 
 `discovery_log.txt` contains its own ANALYSIS REQUEST, which asks the AI to review noise filtering (IGNORE / BLOCK), wait times, and early STABLE results, so the request above does not need to repeat them.
 
-The log records only the length of typed text, so tell the AI what you typed in the request. When a value is missing from the log, the AI asks you for it; answer its questions.
+The log records only the length of typed text, so tell the AI what you typed in the request. Also tell it the following when they matter:
+
+* **Values you left at their defaults.** They are not in the log. A default such as the current year can be different when the module runs later, so say whether the value is fixed or should follow the default.
+* **The table row you operated.** The log shows the button or field you used, but not always the text in the other cells of that row. Name the row, for example "the row of product Laser Basic".
+
+When a value is missing from the log, the AI asks you for it; answer its questions.
 
 A page sometimes clicks other elements by itself when you click once (for example, a page that starts several downloads from one click). Such clicks are recorded in the same form as the clicks you made. If you do not tell the AI which clicks were yours, the generated code may repeat the page's own clicks.
 
@@ -1354,7 +1359,7 @@ A line describes the element and its context:
 
 * The element's tag and locator attributes: `id`, `role`, `name`, `type`, `placeholder`, `title`, `for`, and `aria-*`. Of the `data-*` attributes, only `data-testid`, `data-test`, `data-qa`, `data-cy`, and a date-shaped `data-iso` keep their values; others keep only their names. Other attributes, such as `class`, keep only their names.
 * The clickable ancestor, nearby ancestors, child labels, and the Shadow DOM host, when present.
-* For a `<select>` change, the visible text of the chosen option (`selectedText`).
+* For a `<select>`, the visible text of the chosen option (`selectedText`). On `pointerdown` it is the choice before the list opens; on `change` and `click` it is the choice after it closes. Picking the option that is already selected fires no `change`, so the value appears on the `click` line instead (since v8.7).
 * For an element without an `id` among same-tag siblings, its position (`sibling=2/3`, counted as in the XPath `parent/button[2]`). The position is the one at the moment of the action; prefer text or attributes when they are distinctive.
 * In `text=`, a non-breaking space in the page text appears as `\u00a0`. XPath `normalize-space()` does not treat it as a space; build the text with `ChrW(160)` in VBA, or match the words around it with `contains()`.
 * The frame: `ctx` is the browsing context, `frameUrl` is the page's current location, and `ctxUrl` is the URL the frame was loaded from (`(pending)` until known). URLs keep only the host and path; the query and fragment are dropped.
@@ -1384,9 +1389,10 @@ bidi.StopAndSaveDiscoveryLog
 * `[SPA-ACT]` samples DOM changes in the recorded tab's top page only. Changes inside iframes are written as `[SPA-ACT-FRAME]` lines (since v8.5, `captureFrameDomActivity`), with the frame's `ctx`; their XPaths are relative to that frame's own document. Shadow Roots inside iframes are included. These lines are for analysis only and do not affect waits. The page shown in a popup or new tab is not DOM-sampled itself; its iframes are.
 * URLs in a line (`href`, `src`, `frameUrl`) are resolved to absolute form and stripped of their query. They are not the page's literal attributes, so do not match them exactly with `@href='...'`; a relative `href` on the page will not match. Use an ancestor `id`, the visible text, or a distinctive part of the path instead.
 * A click that the page performs itself with `element.click()` is recorded in the same form as a click you made. If one click of yours makes the page click other elements, the log shows all of them; tell the AI which clicks were yours.
-* Some sites rewrite a frame in place with `document.open()`, which removes the listeners. `RecordEventsForSeconds` reattaches them about 0.3–0.5 s later and logs `[USER-ACTION-REHOOK]`. An action within that gap may be missed. The reattachment runs only inside `RecordEventsForSeconds`.
+* Some sites rewrite a frame in place with `document.open()` or `document.write()`, which removes the listeners. The listener script restores them inside the page as soon as the document is rewritten (since v8.7). `RecordEventsForSeconds` may also reattach them and log `[USER-ACTION-REHOOK]`; this is normal. Up to v8.6, actions in an iframe whose content is written by its parent page could be missing from the log without any warning.
+* Controls you do not touch are not in the log. If a value left at its default affects the result, such as the current year, tell the AI whether it should stay fixed or follow the default.
 * `[USER-ACTION-STATS]` at the end of the log summarizes the counts. `rehookGone` counts frames that had already disappeared, for example after moving to another page; this is normal.
-* Each action is numbered per page (`seq=`). At the end, the recorder checks the numbers: a missing number is logged as `[USER-ACTION-GAP]`, one lost just before STOP as `[USER-ACTION-SEQ-END]`, and a click confirmation whose pointerdown never arrived as `[USER-ACTION-CONFIRM-ORPHAN]`. `gapNumbers=0` with `seqEndChecked=1` in `[USER-ACTION-STATS]` means every action reached the log; `seqEndUnverified` counts pages that could not be checked at the end (for example after moving to another page), which means unknown, not lost.
+* Each action is numbered per page (`seq=`). At the end, the recorder checks the numbers: a missing number is logged as `[USER-ACTION-GAP]`, one lost just before STOP as `[USER-ACTION-SEQ-END]`, and a click confirmation whose pointerdown never arrived as `[USER-ACTION-CONFIRM-ORPHAN]`. `gapNumbers=0` with `seqEndChecked=1` in `[USER-ACTION-STATS]` means every action the listeners saw reached the log; `seqEndUnverified` counts pages that could not be checked at the end (for example after moving to another page), which means unknown, not lost.
 * Labels, button text, and `selectedText` may contain personal information. Review the whole log before sharing it.
 * If the listener script could not be removed at the end of a previous recording, `StartDiscoveryLog` raises an error. Close the browser and start a new session with a new `BiDiCommandWrapper`.
 
