@@ -51,6 +51,29 @@ Use `Main09` in the standard module `BiDi_Sample`. In the VBE, place the cursor 
 4. When you have finished, switch to the STOP tab and click the button (closing the tab with × also ends the recording). If you do neither, the recording ends 300 seconds after the STOP tab opened.
 5. `discovery_log.txt` is saved in the same folder as the workbook.
 
+> **If the recording stops with `CONSENSUS HALT`:** Some requests did not finish while the first page was loading, so the page could not be judged as settled. The Immediate Window lists the URLs of the unfinished requests (up to 10, without duplicates). If such a request is background traffic (telemetry, polling, and so on), add its pattern to `Main09` right after `bidi.ConnectTo`, then record again.
+
+```text
+Example of the Immediate Window
+============================================================
+[10:15:42] CONSENSUS HALT
+  Pending counts: Fetch=1; XHR=0
+  Pending URLs:
+  https://example.com/api/poll?v=2
+============================================================
+```
+
+```VBA
+' Main09
+Set bidi = New BiDiCommandWrapper
+bidi.ConnectTo driver.GetWebSocketUrl
+
+' Added: a distinctive part of the URL shown in the Immediate Window
+bidi.AddIdleIgnoreNetworkPattern "example.com/api/poll"
+```
+
+Take the pattern from the URL as displayed. If it is shown without a host (for example `/api/poll?v=2`), leave the host out of the pattern too. The request itself is not blocked. Do not ignore a request that loads the data you need; if it is only slow, pass a larger `maxTimeoutMs` to `ExecuteNavigateAndGetStatus` in `Main09` instead (default: 10000 ms).
+
 > **After typing last:** A text field reports its value when it loses focus. If the last input is missing from the log, press Tab before clicking STOP.
 > **Popups and new tabs:** Actions in a popup or a new tab opened by the recorded page are recorded too. Wait for a popup to settle before operating it, as with any page.  
 > **Dialogs:** `alert`, `confirm`, and `prompt` dialogs stay open until you answer them (`Main09` creates the session with `svbaIgnore`). The log records the dialog type and whether you chose OK or Cancel; for `prompt` it keeps only the length of what you typed, so tell the AI the text.  
